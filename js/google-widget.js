@@ -12,7 +12,13 @@ const CACHE = 'gacc:list';
 const MAX = 10;
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 
+// In the extension, the background script asks Gmail (js/background.js): a page asking would make
+// the browser pop up a Username / Password box for the first number nobody is signed in to.
+// Outside the extension (a local preview) there's no background script, so the page asks itself.
 async function readSlot(u) {
+  if (globalThis.chrome?.runtime?.id && chrome.runtime.sendMessage) {
+    try { return await chrome.runtime.sendMessage({ type: 'gmail-slot', u }); } catch { return null; }
+  }
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 8000);
   try {

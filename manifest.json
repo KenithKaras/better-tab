@@ -3,6 +3,9 @@
   "name": "BetterTab",
   "version": "1.0.0",
   "description": "A TV-style new tab page with a clock behind the mountains and a dock of your own apps.",
+  "background": {
+    "service_worker": "js/background.js"
+  },
   "chrome_url_overrides": {
     "newtab": "newtab.html"
   },
@@ -47,7 +50,8 @@
     "unlimitedStorage",
     "favicon",
     "geolocation",
-    "identity"
+    "identity",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
     "<all_urls>"
