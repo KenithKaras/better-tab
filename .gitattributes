@@ -1,0 +1,4 @@
+# Left out of release zips (git archive), so they don't land in people's BetterTab folders.
+# They stay in the repository for anyone working on the code.
+tests/ export-ignore
+.gitattributes export-ignore
