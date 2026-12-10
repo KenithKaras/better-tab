@@ -99,12 +99,42 @@
       }
     }
 
-    setInterval(() => { const v = adapter.video(); if (v && !v.paused) save(); }, 2000);
-    for (const ev of ['playing', 'pause', 'ended', 'seeked']) {
-      document.addEventListener(ev, (e) => { if (e.target instanceof HTMLVideoElement) setTimeout(() => save(true), 300); }, true);
+    // Poll only while a <video> exists and this tab is visible.
+    let pollTimer = null;
+    function schedulePoll() {
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        if (!alive() || document.hidden || !document.querySelector('video')) return;
+        const v = adapter.video();
+        if (v && !v.paused) save();
+        schedulePoll();
+      }, 2000);
     }
-    document.addEventListener('visibilitychange', () => save(true));
+    function syncPoll() {
+      const want = alive() && !document.hidden && !!document.querySelector('video');
+      if (want && !pollTimer) {
+        schedulePoll();
+      } else if (!want && pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+    }
+    const obs = new MutationObserver(() => {
+      if (!alive()) { obs.disconnect(); syncPoll(); return; }
+      syncPoll();
+    });
+    if (document.documentElement) obs.observe(document.documentElement, { childList: true, subtree: true });
+    for (const ev of ['playing', 'pause', 'ended', 'seeked']) {
+      document.addEventListener(ev, (e) => {
+        if (e.target instanceof HTMLVideoElement) {
+          syncPoll();
+          setTimeout(() => save(true), 300);
+        }
+      }, true);
+    }
+    document.addEventListener('visibilitychange', () => { syncPoll(); save(true); });
     window.addEventListener('pagehide', () => save(true));
+    syncPoll();
   }
 
   window.BetterTabWatch = { start, parseEpisode, freshMeta, longestPlaying, clean, norm, alive, put };

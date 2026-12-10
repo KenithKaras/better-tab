@@ -1,3 +1,4 @@
+// @ts-check
 // "Update now": installs a new release straight from GitHub, for BetterTab loaded with
 // "Load unpacked" (the browser doesn't update those by itself).
 //
@@ -13,7 +14,7 @@
 //
 // Not for a store install: the Chrome Web Store doesn't allow extensions to replace their own code.
 import { unzip } from './unzip.js';
-import { compareVersions, currentVersion } from './updates.js';
+import { compareVersions, currentVersion, REPO, UPSTREAM_REPO } from './updates.js';
 import * as store from './store.js';
 
 const DB = 'bettertab-updater', STORE = 'handles', KEY = 'folder';
@@ -123,18 +124,33 @@ export async function writeFiles(dir, files, onProgress) {
   }
 }
 
+/** Lowercase SHA-256 hex digest of an ArrayBuffer / Uint8Array. */
+export async function sha256Hex(buf) {
+  const hash = await crypto.subtle.digest('SHA-256', buf);
+  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /**
- * Install release rel ({ version, download }). onStep(text, fraction) reports progress
+ * Install release rel ({ version, download, sha256 }). onStep(text, fraction) reports progress
  * (fraction 0–1 of the whole update, or null while waiting on you).
  * Resolves just before BetterTab reloads itself; throws an Error with a message for the person.
+ * @param {{ version?: string, download?: string, sha256?: string | null }} rel
+ * @param {(text: string, fraction: number | null) => void} [onStep]
+ * @param {{ beforePick?: () => Promise<void> }} [opts]
  */
 export async function installUpdate(rel, onStep = () => {}, { beforePick } = {}) {
+  if (REPO === UPSTREAM_REPO) throw new Error('In-place updates are disabled on this fork while REPO points to upstream. Set REPO in js/updates.js to your own repository.');
   if (!canUpdateInPlace()) throw new Error('This browser can’t update BetterTab in place. Use Download instead.');
   if (!/\.zip(\?|$)/i.test(rel.download || '')) throw new Error('This release has no zip to install. Use Download instead.');
   onStep('Choose your BetterTab folder…', null);
   const dir = await folderToUpdate(beforePick);
   onStep('Downloading…', 0);
   const buf = await download(rel.download, (f) => onStep(`Downloading… ${Math.round(f * 100)}%`, f * 0.7));
+  onStep('Verifying checksum…', 0.71);
+  const expected = String(rel.sha256 || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error('This release does not list a SHA-256 checksum in its release notes.');
+  const actual = await sha256Hex(buf);
+  if (actual !== expected) throw new Error('The downloaded update failed SHA-256 verification and was not installed.');
   onStep('Unpacking…', 0.72);
   const files = stripTop(await unzip(buf));
   let m = null;

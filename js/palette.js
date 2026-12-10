@@ -1,3 +1,4 @@
+// @ts-check
 // Five clock colours taken from a picture: by how much of it they cover (more vivid counts
 // more), kept apart from each other, and lifted to a readable brightness. Used by the new tab
 // and by the 3D Wallpaper Engine, so both offer the same five.

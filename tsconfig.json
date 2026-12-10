@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "strict": false,
+    "noImplicitAny": false,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
+  },
+  "include": [
+    "js/env.d.ts",
+    "js/modes.js",
+    "js/wallpapers.js",
+    "js/clock.js",
+    "js/dock.js",
+    "js/updates.js",
+    "js/updater.js",
+    "js/unzip.js",
+    "js/palette.js",
+    "js/focus.js",
+    "js/focus-blocked.js",
+    "js/schedule.js",
+    "js/tabs-panel.js",
+    "js/later.js"
+  ]
+}

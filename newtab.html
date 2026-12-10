@@ -10,6 +10,7 @@
 <body>
   <!-- Wallpaper, clock, then the mountain cut-out on top so the clock sits behind the peaks -->
   <img class="wall" id="wallBg" alt="" draggable="false">
+  <video class="wall wall-vid" id="wallVid" muted loop playsinline hidden></video>
   <div class="sky-shade"></div>
 
   <section class="time clock-hold" aria-live="off"><!-- held until placed: see showClockFirst in app.js -->
@@ -32,13 +33,20 @@
 
   <header class="topbar">
     <nav class="profiles" id="profiles" aria-label="Mode"></nav>
-    <button class="round-btn" id="widgetsBtn" title="Show widgets" aria-label="Show widgets" aria-pressed="true">
-      <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></g></svg>
-    </button>
-    <button class="round-btn" id="nightBtn" title="Night mode" aria-pressed="false">
-      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M20.2 14.6A8.5 8.5 0 0 1 9.4 3.8a.7.7 0 0 0-.9-.9A9.9 9.9 0 1 0 21.1 15.5a.7.7 0 0 0-.9-.9Z"/></svg>
-    </button>
+    <div class="bm-strip" id="bmStrip" hidden></div>
+    <div class="top-actions">
+      <button class="round-btn" id="tabsBtn" title="Tabs" aria-label="Tabs" aria-expanded="false" hidden>
+        <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="13" height="12" rx="2.5"/><path d="M8 6V4.8A1.8 1.8 0 0 1 9.8 3H18.5A2.5 2.5 0 0 1 21 5.5v9.7A1.8 1.8 0 0 1 19.2 17H17"/></g></svg>
+      </button>
+      <button class="round-btn" id="widgetsBtn" title="Show widgets" aria-label="Show widgets" aria-pressed="true">
+        <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></g></svg>
+      </button>
+      <button class="round-btn" id="nightBtn" title="Night mode" aria-label="Night mode" aria-pressed="false">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M20.2 14.6A8.5 8.5 0 0 1 9.4 3.8a.7.7 0 0 0-.9-.9A9.9 9.9 0 1 0 21.1 15.5a.7.7 0 0 0-.9-.9Z"/></svg>
+      </button>
+    </div>
   </header>
+  <div class="bm-popover tp-popover" id="tabsPopover" hidden></div>
 
   <footer class="dock-wrap">
    <div class="dock-stack" id="dockStack">
@@ -151,8 +159,8 @@
   <dialog class="add-sheet" id="addSheet" aria-label="Add to your new tab">
     <div class="as-head">
       <div class="s-seg as-tabs" id="addTabs" role="tablist">
-        <button type="button" role="tab" data-tab="apps" aria-checked="true">Apps</button>
-        <button type="button" role="tab" data-tab="widgets" aria-checked="false">Widgets</button>
+        <button type="button" role="tab" data-tab="apps" aria-selected="true">Apps</button>
+        <button type="button" role="tab" data-tab="widgets" aria-selected="false">Widgets</button>
       </div>
       <button type="button" class="sp-close" id="addClose" aria-label="Close">
         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
@@ -161,7 +169,7 @@
     <div class="as-pane" data-pane="apps">
       <div class="as-row">
         <div class="as-title" id="popTitle">Popular apps</div>
-        <div class="s-seg as-chips" id="popSets"></div>
+        <div class="s-seg as-chips" id="popSets" role="radiogroup" aria-label="Popular app categories"></div>
       </div>
       <div class="pop-grid" id="popGrid"></div>
       <form class="as-own" id="asAdd" autocomplete="off">

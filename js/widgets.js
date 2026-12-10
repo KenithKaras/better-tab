@@ -18,6 +18,7 @@
 import { uiConfirm } from './ui-dialog.js';
 import * as P from './pinterest.js';
 import { extraWidgets } from './widgets-more.js';
+import { extraPackWidgets } from './widgets-extra.js';
 import { teamWidgets } from './team-widgets.js';
 import { googleWidgets } from './google-widget.js';
 import { fmtTime, use24 } from './timefmt.js';
@@ -230,7 +231,11 @@ export const WIDGET_TYPES = {
         }
         scroller.scrollTop = top;
       }
-      new ResizeObserver(() => fit()).observe(body);
+      let fitRaf = 0;
+      new ResizeObserver(() => {
+        cancelAnimationFrame(fitRaf);
+        fitRaf = requestAnimationFrame(() => fit());
+      }).observe(body);
 
       function setAdding(on) {
         form.hidden = !on;
@@ -646,7 +651,7 @@ export const WIDGET_TYPES = {
 /* ---------- Pinterest ---------- */
 const pinMemo = new Map(); // widget id -> last pins, so a settings change redraws instantly
 
-Object.assign(WIDGET_TYPES, extraWidgets, teamWidgets, googleWidgets);
+Object.assign(WIDGET_TYPES, extraWidgets, extraPackWidgets, teamWidgets, googleWidgets);
 
 WIDGET_TYPES.pinterest = {
   name: 'Pinterest',
@@ -1407,8 +1412,13 @@ export function createWidgetLayer({ layer, getList, save, getBounds, getSettings
       last = h;
       placeMenu(w, null, box);
     };
-    new ResizeObserver(again).observe(box);
-    addEventListener('resize', () => { last = 0; again(); });
+    let menuRaf = 0;
+    const scheduleAgain = () => {
+      cancelAnimationFrame(menuRaf);
+      menuRaf = requestAnimationFrame(again);
+    };
+    new ResizeObserver(scheduleAgain).observe(box);
+    addEventListener('resize', () => { last = 0; scheduleAgain(); });
   };
 
   function placeMenu(w, at = null, box = menu) {

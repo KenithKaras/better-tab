@@ -389,7 +389,11 @@ function draw() {
   fg.drawImage(tmp, r.x, r.y, r.w, r.h);
 }
 
-new ResizeObserver(() => { if (img) { prepareSmall(); render(); } }).observe(stage);
+let stageRaf = 0;
+new ResizeObserver(() => {
+  cancelAnimationFrame(stageRaf);
+  stageRaf = requestAnimationFrame(() => { if (img) { prepareSmall(); render(); } });
+}).observe(stage);
 
 /* ---------------- controls ---------------- */
 

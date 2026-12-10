@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "BetterTab Theme (Dark Teal)",
+  "version": "1.0.0",
+  "description": "Dark teal Chrome theme matched to BetterTab's mountain wallpaper.",
+  "theme": {
+    "colors": {
+      "frame": [11, 26, 29],
+      "frame_inactive": [15, 31, 35],
+      "toolbar": [19, 39, 44],
+      "tab_text": [242, 246, 247],
+      "tab_background_text": [172, 194, 198],
+      "bookmark_text": [224, 236, 238],
+      "toolbar_button_icon": [220, 235, 238],
+      "omnibox_background": [12, 27, 31],
+      "omnibox_text": [242, 246, 247],
+      "ntp_background": [11, 26, 29],
+      "ntp_text": [242, 246, 247],
+      "ntp_link": [159, 227, 232],
+      "button_background": [26, 52, 58]
+    }
+  }
+}

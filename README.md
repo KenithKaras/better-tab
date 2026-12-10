@@ -48,6 +48,7 @@ A few ideas guide every decision:
 **The home screen**
 - A large clock that sits behind hills, trees and mountains, with a date above it
 - Four built-in wallpapers (Dusk, Glen, Mist and Mountains), each with its own clock position and fade
+- Optional daily wallpaper rotation and muted MP4/WebM video wallpapers (**Settings → Wallpaper**)
 - Clock colours picked from your wallpaper, plus Default, Dark and a colour picker of your own
 - Clock size, weight, fade and position, wallpaper blur, small clock in the top bar, 12/24-hour time
 - Text turns dark automatically on light wallpapers so it stays readable
@@ -60,16 +61,27 @@ A few ideas guide every decision:
 
 **Apps and search**
 - A dock of your own apps: paste a link and the name and icon are found for you
+- Live calendar app icon that updates with today's weekday and day number
+- Optional dock auto-fill from Chrome's most-visited sites or bookmarks (**Settings → App bar**)
 - Bar or Drawer style, drag to reorder, keyboard navigation
-- One search box for your apps and the web, with Google, Claude, ChatGPT, Perplexity and more
-- Start typing anywhere on the page to search
+- Optional top bookmarks strip with folder popovers and searchable **All** bookmarks panel (so you can hide Chrome's own bookmarks bar)
+- One search box (`Search or press /`) for your apps and the web, with Google, Claude, ChatGPT, Perplexity and more
+- Click the page, then press `/` or start typing anywhere to search (Chrome focuses the address bar on a new tab)
+- Command palette (`Ctrl+K` / `⌘+K`) to switch modes, open settings, and add widgets
 
 **Modes**
 - Chill and Work (and more), each with its own apps, wallpaper and clock
 - Optional fully separate setups per mode
+- Optional mode auto-switch schedule (weekday/weekend time windows, midnight-crossing rules, respects manual overrides)
 
-**Widgets**
-- To-do, Notes, Sticky note, Pomodoro, World clock, Weather, Calendar, Events, App folder
+**Tabs & saved links**
+- Optional **Tabs** panel in the top bar for recently closed tabs/windows and open tabs across windows (**Settings → Tabs & saved**)
+- **Saved** widget for saving links for later (paste URLs manually or enable the optional right-click **"Save to BetterTab"** menu)
+
+**Widgets & Focus**
+- To-do, Notes, Sticky note, Pomodoro, World clock, Weather, Calendar, Events, App folder, Saved, Countdown, Habits, RSS, Markets, Now playing
+- Fresh **Work** mode starts with **To-do** and **Pomodoro** pre-added (never overwrites existing layouts)
+- Optional **Focus mode** tied to Pomodoro that redirects distracting sites you list to a calm block page while a session is active (**Settings → Focus mode**)
 - Gmail accounts: every Gmail account signed in on your browser, one click to each inbox
 - App folders that grow with your apps, or stay a compact square with the rest one click away
 - GitHub contributions, GitLab, Jira and Pinterest
@@ -111,7 +123,7 @@ If you cloned the repository instead, just `git pull` and press reload.
 
 ### Uninstalling
 
-Click **Remove** on BetterTab's card in `chrome://extensions`. This also deletes everything BetterTab saved in your browser. If you want to keep your apps, modes and settings, use **Settings → Backup → Export** first (wallpapers you made aren't included in the backup).
+Click **Remove** on BetterTab's card in `chrome://extensions`. This also deletes everything BetterTab saved in your browser. If you want to keep your apps, modes and settings, use **Settings → Backup → Export** first (turn on **Include custom wallpapers** there if you want your custom wallpapers included too).
 
 ## Getting started
 
@@ -127,7 +139,7 @@ Click **Remove** on BetterTab's card in `chrome://extensions`. This also deletes
 
 | Key | What it does |
 | --- | --- |
-| `/` or just start typing | Search |
+| `/` or typing | Click the page, then press `/` (or start typing) to search |
 | `Enter` | Open the top match |
 | `Shift` + `Enter` | Search the web |
 | `←` `→` | Move between apps in the dock |
@@ -140,7 +152,11 @@ Click **Remove** on BetterTab's card in `chrome://extensions`. This also deletes
 
 BetterTab has no backend. It doesn't collect analytics, doesn't use cookies and doesn't send your data anywhere.
 
-- **Settings, apps, notes, widgets and wallpapers** are stored in your browser (`chrome.storage` and IndexedDB).
+- **Settings, apps, notes, widgets, watch history, saved links and wallpapers** are stored locally in your browser (`chrome.storage.local` and IndexedDB).
+- **Chrome sync (optional):** if you enable **Settings → Sync**, BetterTab syncs only your apps, modes and general settings across your Chrome profile (`chrome.storage.sync`, chunked to stay within Chrome's 8 KB per-item limit). Service tokens, `weatherLoc`, device-local feature toggles (`syncEnabled`, `bookmarksStrip`, `backupWallpapers`, `dockAutoFill`, `focusMode`, `tabsPanel`, `saveMenu`), saved links (`later:items`), notes and custom wallpapers **never sync** and stay local.
+- **Bookmarks strip & dock auto-fill (optional):** enabling **Settings → Bookmarks** requests `bookmarks`; enabling **Settings → App bar → Auto-fill** requests `topSites` (or `bookmarks`). Data is read locally only to render on your new tab page and never leaves your browser.
+- **Tabs panel & saved links (optional):** enabling **Settings → Tabs & saved → Tabs panel** requests `sessions` and `tabs` to list your recently closed and open tabs locally. Enabling **Right-click menu: Save to BetterTab** requests `contextMenus` (and uses `activeTab` only when you click the menu item) to save links locally in `later:items`. Nothing leaves your device.
+- **Focus mode (optional):** if you add distracting sites in **Settings → Focus mode**, BetterTab requests host access only for those origins and adds local `declarativeNetRequest` redirect rules while Pomodoro is running. No browsing history is logged or sent anywhere.
 - **Keep watching** reads only the title, episode, poster and progress from the video player on Prime Video, Netflix and JioHotstar, and saves them on this computer. Turning it off deletes what was saved.
 - **Gmail accounts** reads Gmail's own inbox feed (`mail.google.com/mail/u/0/feed/atom`, `/u/1`, …) with your browser's existing Gmail sign-in, to learn which email is at each number. Nothing else is used, and the list is kept on this computer and left out of backups.
 - **Update check:** once a day BetterTab asks GitHub (`api.github.com`) for the latest release, to tell you when a new version is out. It sends nothing about you, and you can turn it off in **Settings → About**.
@@ -148,13 +164,20 @@ BetterTab has no backend. It doesn't collect analytics, doesn't use cookies and 
 
 ### Why it asks for these permissions
 
-| Permission | Why |
-| --- | --- |
-| `storage`, `unlimitedStorage` | Save your settings, notes and wallpapers locally |
-| `favicon` | Show site icons for your apps |
-| `geolocation` | Local weather, only if you allow it (you can type a city instead) |
-| `identity` | Sign in to Pinterest for the Pinterest widget |
-| Access to all sites | Find app icons from any site you add, and read watch progress on streaming sites |
+| Permission | Required / Optional | Why | When Chrome asks |
+| --- | --- | --- | --- |
+| `storage`, `unlimitedStorage` | Required | Save your settings, notes, saved links and wallpapers locally | On install (no prompt warning) |
+| `favicon` | Required | Show cached site icons for your apps, bookmarks and tabs | On install |
+| `geolocation` | Required | Local weather (optional; you can type a city instead) | Only when you enable Weather and choose current location |
+| `identity` | Required | Sign in to Pinterest for the Pinterest widget | Only when you connect Pinterest |
+| `declarativeNetRequestWithHostAccess`, `alarms` | Required | Redirect distracting sites in **Focus mode** to `focus-blocked.html` during Pomodoro and clear rules when the timer ends | On install (`alarms` has no prompt; rules only run if you add sites and start Focus) |
+| `activeTab` | Required | Read the active tab's title when you click **Save to BetterTab** | Only at the moment you click the context menu item |
+| `bookmarks` | Optional | Display the bookmarks strip or auto-fill dock apps | Only when you turn on **Bookmarks strip** or **Dock auto-fill (Bookmarks)** |
+| `topSites` | Optional | Auto-fill dock slots from your most-visited sites | Only when you turn on **Dock auto-fill (Top sites)** |
+| `sessions`, `tabs` | Optional | List recently closed and open tabs in the **Tabs** panel | Only when you turn on **Settings → Tabs & saved → Tabs panel** |
+| `contextMenus` | Optional | Add **Save to BetterTab** to the right-click menu | Only when you turn on **Right-click menu: Save to BetterTab** |
+| Built-in `host_permissions` (`itunes.apple.com`, `www.google.com`, `*.gstatic.com`, `cdn.brandfetch.io`, `api.open-meteo.com`, `geocoding-api.open-meteo.com`, `huggingface.co`, `*.huggingface.co`, `*.hf.co`, `api.github.com`, `github.com`, `objects.githubusercontent.com`, `mail.google.com`, `calendar.google.com`, `*.pinterest.com`, `api.pinterest.com`, `api.coingecko.com`, `query1.finance.yahoo.com`) | Required | Built-in features and widgets (weather, App Store/Google/gstatic favicons, updates, 3D depth model, Gmail accounts, GitHub, Pinterest, Markets) | On install |
+| Individual site origin (`https://*/*`, `http://*/*`) | Optional | Read a site's high-res icon when adding an app, or redirect a distracting site in **Focus mode** | Only for that specific origin when you add an app or add a site to **Focus mode** |
 
 ## Project structure
 
@@ -177,7 +200,21 @@ better-tab/
 └── vendor/ort/          ONNX Runtime Web (runs the depth model)
 ```
 
-There's no build step. Edit a file, press **↻ reload** on the extension card, and open a new tab.
+There's no build step for the extension itself. Edit a file, press **↻ reload** on the extension card, and open a new tab.
+
+## Development and testing
+
+Automated checks live in `tests/` and `package.json` as dev-only tooling — they are **not** part of the shipped extension (and `npm run pack` excludes `tests/`, `node_modules/`, `BetterTab-Theme/`, and `dist/`).
+
+```bash
+npm install
+npx playwright install chromium
+npm test        # runs static checks, unit tests, and Playwright E2E suite
+npm run pack    # builds dist/BetterTab.zip with extension files only
+```
+
+- **Automated (`npm test`):** `node --check` and manifest/security static checks, pure unit tests (`schedule`, `sync`, `later-core`, `backup`, `url-safety`, `updates`), and Playwright E2E tests (layout/overlap, `<select>` contrast, `prefers-reduced-motion`, schedule, bookmarks, tabs panel, save for later, focus mode, sync, backup, watch-script smoke, icon resolution, and `@axe-core/playwright` accessibility scans).
+- **Manual only:** Chrome's real `permissions.request` Allow/Deny prompts, native right-click context menu rendering, hiding Chrome's bottom New Tab footer, real Netflix/Prime Video/JioHotstar playback, real cross-device Chrome Sync, companion theme (`BetterTab-Theme/`), and loading `dist/BetterTab.zip`. See [TESTING.md](TESTING.md) and [docs/ISSUES.md](docs/ISSUES.md) for known limitations.
 
 ## Contributing
 

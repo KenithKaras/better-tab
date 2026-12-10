@@ -27,7 +27,6 @@
       W.put({ [ART_KEY]: art });
     }
   }
-  setInterval(learnArt, 4000);
 
   // Remember the title whenever the player overlay shows it.
   function readOverlay() {
@@ -39,7 +38,31 @@
     const rest = [...box.querySelectorAll('span')].map((s) => W.clean(s.textContent)).filter(Boolean).join(' ');
     if (show) seen.set(id, { title: show, ep: rest });
   }
-  setInterval(readOverlay, 1000);
+
+  let artTimer = null;
+  let overlayTimer = null;
+  function scheduleUpdate() {
+    if (!W.alive()) {
+      obs.disconnect();
+      clearTimeout(artTimer);
+      clearTimeout(overlayTimer);
+      return;
+    }
+    if (watchId()) {
+      if (!overlayTimer) {
+        overlayTimer = setTimeout(() => { overlayTimer = null; readOverlay(); }, 200);
+      }
+    } else if (!document.hidden) {
+      clearTimeout(artTimer);
+      artTimer = setTimeout(learnArt, 800);
+    }
+  }
+
+  const obs = new MutationObserver(scheduleUpdate);
+  if (document.documentElement) obs.observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleUpdate(); });
+  if (!document.hidden) learnArt();
+  readOverlay();
 
   W.start({
     service: 'netflix',

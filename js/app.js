@@ -1,63 +1,49 @@
 import { note } from './quiet-errors.js'; // first: keeps handled failures off chrome://extensions
 import * as store from './store.js';
 import {
-  normalizeUrl, prettyName, scanPage, resolveIcon, resolveLocalIcon,
-  iconFromImageUrl, iconFromFile, letterTile, SOURCE_LABEL, ICON_PIPELINE,
+  normalizeUrl, prettyName, scanPage, resolveIcon,
+  iconFromImageUrl, iconFromFile, letterTile, calendarTile, isCalendarApp, SOURCE_LABEL, ICON_PIPELINE,
 } from './icons.js';
 import { fetchCurrent, searchCities, currentPosition, iconSvg, describe } from './weather.js';
 import { buildSettings } from './settings-ui.js';
 import { uiConfirm, uiAlert } from './ui-dialog.js';
 import { createWidgetLayer, WIDGET_TYPES } from './widgets.js';
 import { createSearch, ENGINES } from './search.js';
+import { createBookmarks } from './bookmarks.js';
+import { createTabsPanel, requestTabsPermission, hasTabsPermission } from './tabs-panel.js';
+import { LATER_KEY, hasContextMenuPermission, requestContextMenuPermission } from './later.js';
+import { parseBackupJson } from './backup-core.js';
+import { createSync, mergeSyncPayload } from './sync.js';
+import { MAX_SITES, normalizeBlockedHost, requestSitePermission, removeSitePermission, parseBlockedDomains, isPomodoroFocusing, cleanupExpiredFocus, syncFocusRules } from './focus.js';
+import { MAX_SCHEDULE_RULES, isValidScheduleRule, resolveScheduledMode } from './schedule.js';
+import { createCommandPalette } from './cmd-palette.js';
 import { flip, exit, measure, play, reducedMotion } from './motion.js';
 import { openNotes, NOTES_ICON } from './notes.js';
 import { setClock24 } from './timefmt.js';
 import { loadGoogleAccounts } from './google-widget.js';
-import { checkForUpdate, dismissUpdate, currentVersion, REPO } from './updates.js';
+import { checkForUpdate, dismissUpdate, currentVersion, REPO, UPSTREAM_REPO } from './updates.js';
 import { canUpdateInPlace, installUpdate, forgetFolder, folderName, JUST_UPDATED } from './updater.js';
-import { pictureColors, clockFillFor, swatchBg, BASE_SWATCHES } from './palette.js';
+import { pictureColors, swatchBg, BASE_SWATCHES } from './palette.js';
+import {
+  DEFAULT_SETTINGS, CLOCK_KEYS, MODES, MAX_MODES, EXTRA_MODE_ICON,
+  modeMeta, activeOf, migrate, swapSettings,
+} from './modes.js';
+import {
+  BUILTINS, DEFAULT_CLOCK_TOP, wallKey, clockDefaults, todayKey, photoWallpaper, videoWallpaper,
+} from './wallpapers.js';
+import { clockToneFor, applyClockColorToDom, applyClockTopTo } from './clock.js';
+import { POP_KEY, POP_TTL, hostOf, popFresh, popSrc, POPULAR, updateDockArrows } from './dock.js';
 
 // Built-in Notes app: a tile like any other, opening the notes overlay (newtab.html#notes).
 const NOTES_URL = new URL('newtab.html#notes', location.href).href;
 const notesApp = () => ({ id: 'notes_' + Math.random().toString(36).slice(2, 8), name: 'Notes', url: NOTES_URL, builtin: 'notes', icon: { kind: 'builtin', source: 'custom' } });
 import {
-  listWallpapers, getWallpaper, putWallpaper, deleteWallpaper, clearWallpapers, engineInstalled, downloadEngine, removeEngine, MODEL_SIZE_MB,
+  listWallpapers, getWallpaper, putWallpaper, deleteWallpaper, clearWallpapers, exportWallpapers, importWallpapers, engineInstalled, downloadEngine, removeEngine, MODEL_SIZE_MB,
 } from './wallstore.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 10);
 const ICON_TTL = 1000 * 60 * 60 * 24 * 30; // re-check cached icons monthly
-
-const DEFAULT_SETTINGS = {
-  brandfetchId: '',
-  clock24: false,
-  clockMini: false,    // small clock in the top bar instead of the big one
-  night: false,
-  barStyle: 'bar',     // 'bar' | 'drawer'
-  barCount: 8,         // icons visible in the app bar
-  barScale: 100,       // % size of the app bar and its icons
-  showAdvanced: false,
-  widgetsShown: true,      // top-right button shows / hides widgets
-  searchOn: true,          // search bar above the bar / Keep watching
-  searchEngine: 'google',  // last service used in the search bar
-  watchOn: true,           // Keep watching row; off gives widgets more room
-  watchInWork: false,      // Keep watching also in Work mode
-  continueWatching: true, // Keep watching: Prime Video
-  watchNetflix: true,      // Keep watching: Netflix
-  watchHotstar: true,      // Keep watching: JioHotstar
-  modesOn: true,           // false = one mode: no Chill/Work switcher
-  splitModes: false,       // "Separate setups": Chill and Work keep their own settings
-  updateCheck: true,       // once a day, ask GitHub whether a newer BetterTab is out
-  weatherOn: false,        // off until you turn it on (it needs a location)
-  weatherUnit: 'celsius',  // 'celsius' | 'fahrenheit'
-  weatherLoc: null,        // null = not set yet, { auto: true } = my location, else a city { name, lat, lon }
-  clockScale: 100,     // % of the default clock size
-  clockWeight: 400,    // 200–700 (variable font)
-  clockColor: 'default', // 'default' (white, or dark on a light wallpaper) | 'white' | 'dark' | 'w0'–'w4' | 'custom'
-  clockCustom: '#ffb36b',  // the colour picker's choice
-  wallBlur: 0,             // 0–20: how much the wallpaper is blurred
-  clockFade: 0,            // 0–100: how much the clock fades out toward its bottom
-};
 
 // Services that can show a "Keep watching" card. To add one: a content-script
 // adapter (js/watch-<id>.js) plus an entry here.
@@ -68,20 +54,9 @@ const WATCH_SERVICES = [
 ];
 const watchKey = (id) => 'watch:' + id;
 
-
 // The clock belongs to the wallpaper on each mode. profile.wallClocks[wallpaperId] keeps
 // position (`top`), the CLOCK_KEYS, and whether the date shows. Switching pictures
 // restores that picture's clock instead of carrying the last one over.
-const CLOCK_KEYS = ['clock24', 'clockMini', 'clockScale', 'clockWeight', 'clockColor', 'clockCustom', 'clockFade'];
-const activeOf = (st) => st.profiles.find((p) => p.id === st.activeProfile);
-const wallKey = (p) => p?.wallpaper || 'builtin';
-function clockDefaults(id) {
-  const b = BUILTINS[id];
-  const d = {};
-  for (const k of CLOCK_KEYS) d[k] = DEFAULT_SETTINGS[k];
-  if (b?.clockFade != null) d.clockFade = b.clockFade;
-  return d;
-}
 function stashClock(st = state) {
   const p = st?.profiles && activeOf(st);
   if (!p) return;
@@ -103,9 +78,6 @@ function loadClock(st = state) {
   if (saved && 'showDate' in saved) st.settings.showDate = saved.showDate;
   else delete st.settings.showDate;
 }
-
-// Settings that always stay the same in both modes, even with separate setups.
-const SHARED_KEYS = ['searchEngine', 'searchApps', 'searchNewTab', 'searchRemember', 'searchAnywhere', 'searchHints', 'modesOn', 'splitModes', 'showAdvanced', 'brandfetchId', 'weatherLoc', 'builtinClockTop', 'updateCheck'];
 
 /**
  * Bring stored state up to date and line it up with the active mode:
@@ -175,15 +147,6 @@ function normalize(st) {
   return st;
 }
 
-/** Park the current mode's settings and load the next mode's (keeping shared ones). */
-function swapSettings(st, from, to) {
-  st.modeSettings[from] = { ...st.settings };
-  const next = st.modeSettings[to] ? { ...DEFAULT_SETTINGS, ...st.modeSettings[to] } : { ...st.settings };
-  for (const k of SHARED_KEYS) next[k] = st.settings[k];
-  st.settings = next;
-  st.settingsMode = to;
-}
-
 /** Turning "Separate setups" on gives both modes a copy of the current settings. */
 function setSplitModes(on) {
   state.settings.splitModes = on;
@@ -220,32 +183,10 @@ function applyTypeStyle() {
 
 /* ============================ state ============================ */
 
-// Two fixed modes. Each keeps its own list of apps.
-const MODES = [
-  {
-    id: 'chill', name: 'Chill',
-    icon: '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 10h1.5a2.5 2.5 0 0 1 0 5H16M8 3.5c-.6.8-.6 1.7 0 2.5M12 3.5c-.6.8-.6 1.7 0 2.5"/></svg>',
-    defaults: [
-      ['YouTube', 'https://www.youtube.com/'],
-      ['Netflix', 'https://www.netflix.com/'],
-      ['Prime Video', 'https://www.primevideo.com/'],
-      ['Spotify', 'https://open.spotify.com/'],
-    ],
-  },
-  {
-    id: 'work', name: 'Work',
-    icon: '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M3 12.5h18"/></g></svg>',
-    defaults: [
-      ['Gmail', 'https://mail.google.com/'],
-      ['Calendar', 'https://calendar.google.com/'],
-      ['GitHub', 'https://github.com/'],
-      ['Notion', 'https://www.notion.so/'],
-    ],
-  },
+const workDefaultWidgets = () => [
+  { id: 'w_' + uid(), type: 'todo', dock: 'left', sz: 2, size: '2x4', data: WIDGET_TYPES.todo.create() },
+  { id: 'w_' + uid(), type: 'pomodoro', dock: 'right', sz: 2, size: '2x2', showName: false, data: WIDGET_TYPES.pomodoro.create() },
 ];
-const modeMeta = (id) => MODES.find((m) => m.id === id);
-const MAX_MODES = 5;
-const EXTRA_MODE_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg>';
 
 function freshState() {
   return {
@@ -257,27 +198,9 @@ function freshState() {
       apps: m.defaults.map(([name, url]) => ({ id: uid(), name, url, icon: null })),
       wallpaper: m.id === 'chill' ? 'dusk' : 'builtin',
       ...(m.id === 'chill' ? { clock: { clockFade: 30 } } : {}), // Dusk looks best with the clock fading into the hills
+      ...(m.id === 'work' ? { widgets: workDefaultWidgets() } : {}),
     })),
     prairieDefault: true, duskDefault: true, wxLocSet: true,
-  };
-}
-
-// Older versions had "Person 1 / Person 2" profiles: turn them into Chill / Work,
-// keeping every app (anything from extra profiles goes into Work).
-function migrate(st) {
-  if (st.v >= 2 && MODES.every((m) => st.profiles.some((p) => p.id === m.id))) return st;
-  const old = st.profiles || [];
-  const chillApps = old[0]?.apps || [];
-  const workApps = old.slice(1).flatMap((p) => p.apps || []);
-  const activeIdx = Math.max(0, old.findIndex((p) => p.id === st.activeProfile));
-  return {
-    ...st,
-    v: 2,
-    activeProfile: activeIdx === 0 ? 'chill' : 'work',
-    profiles: [
-      { id: 'chill', name: 'Chill', apps: chillApps },
-      { id: 'work', name: 'Work', apps: workApps },
-    ],
   };
 }
 
@@ -295,8 +218,13 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     selfWrite = true;
-    await store.set({ state });
-    setTimeout(() => (selfWrite = false), 50);
+    try {
+      await store.set({ state });
+      if (state.settings.syncEnabled) sync.schedulePush(state);
+      syncFocusRules(state);
+    } finally {
+      setTimeout(() => (selfWrite = false), 50);
+    }
   }, 60);
 }
 
@@ -319,9 +247,25 @@ function showIcon(id, src) {
 const dateEl = $('#dateText');
 const clockEl = $('#clock');
 let lastMinute = '';
+let lastDayKey = '';
+function refreshCalendarIcons() {
+  const src = calendarTile();
+  document.querySelectorAll('img[data-cal-icon="1"]').forEach((img) => { img.src = src; });
+  if (typeof widgets !== 'undefined') widgets.reset();
+  if (typeof searchUI !== 'undefined') searchUI.refresh();
+}
 function tick() {
   const now = new Date();
   setClock24(state.settings.clock24); // every time on the page follows the clock's 12/24-hour choice
+  const dayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+  if (dayKey !== lastDayKey) {
+    const changed = !!lastDayKey;
+    lastDayKey = dayKey;
+    if (changed) {
+      refreshCalendarIcons();
+      if (state?.settings?.wallDaily) rotateDailyWallpaper();
+    }
+  }
   let h = now.getHours();
   const m = String(now.getMinutes()).padStart(2, '0');
   if (!state.settings.clock24) h = h % 12 || 12;
@@ -333,6 +277,7 @@ function tick() {
     dateEl.textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
     document.title = 'New Tab';
     if (typeof fitTopbar === 'function') requestAnimationFrame(fitTopbar);
+    if (booted) evaluateSchedule(now);
   }
   setTimeout(tick, 1000 - now.getMilliseconds() + 5);
 }
@@ -413,6 +358,8 @@ function fitTopbar() {
   body.classList.remove(...TB_CLASSES);
   const W = innerWidth, pad = 26, room = 16, btn = 44, btnGap = 10;
   const mini = body.classList.contains('clock-mini');
+  const tabsBtn = $('#tabsBtn');
+  const hasTabsBtn = !!(tabsBtn && !tabsBtn.hidden);
   const navOn = !nav.hidden;
   const fullNav = navOn ? nav.offsetWidth : 0;
   body.classList.add('tb-compact');
@@ -431,9 +378,10 @@ function fitTopbar() {
     : [[], ['tb-compact'], ['tb-compact', 'tb-no-night'], ['tb-compact', 'tb-no-night', 'tb-no-widgets']];
   const fits = (lv) => {
     const left = lv.includes('tb-compact') ? smallNav : fullNav;
-    const nBtn = (lv.includes('tb-no-night') ? 0 : 1) + (lv.includes('tb-no-widgets') ? 0 : 1);
+    const nBtn = (hasTabsBtn ? 1 : 0) + (lv.includes('tb-no-night') ? 0 : 1) + (lv.includes('tb-no-widgets') ? 0 : 1);
     const right = nBtn ? nBtn * btn + (nBtn - 1) * btnGap : 0;
-    if (!mini) return pad + left + room + right + pad <= W;
+    const bm = body.classList.contains('has-bm') ? 200 : 0;
+    if (!mini || body.classList.contains('has-bm')) return pad + left + room + bm + right + pad <= W;
     const cw = lv.includes('tb-no-date') ? timeOnly : withDate;
     if (lv.includes('tb-clock-right')) return true;
     return W / 2 - cw / 2 >= pad + left + room && W / 2 + cw / 2 <= W - pad - right - room;
@@ -468,8 +416,80 @@ function glideDockWidth(fromW) {
     updateArrows();
   }, 520);
 }
-async function switchMode(id) {
+const SCHEDULE_OV_KEY = 'schedule:override';
+let scheduleOverride = null;
+
+async function getScheduleOverride() {
+  if (scheduleOverride) return scheduleOverride;
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.session?.get) {
+      const res = await chrome.storage.session.get(SCHEDULE_OV_KEY);
+      if (res?.[SCHEDULE_OV_KEY]?.segmentId) {
+        scheduleOverride = res[SCHEDULE_OV_KEY];
+        return scheduleOverride;
+      }
+    }
+    const got = await store.get(SCHEDULE_OV_KEY);
+    const rec = got?.[SCHEDULE_OV_KEY];
+    if (rec?.segmentId && Date.now() - (rec.at || 0) < 24 * 60 * 60 * 1000) {
+      scheduleOverride = rec;
+      return rec;
+    }
+  } catch (err) {
+    note('getScheduleOverride failed', err);
+  }
+  return null;
+}
+
+async function setScheduleOverride(segmentId) {
+  const rec = { segmentId, at: Date.now() };
+  scheduleOverride = rec;
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.session?.set) {
+      await chrome.storage.session.set({ [SCHEDULE_OV_KEY]: rec });
+    } else {
+      await store.set({ [SCHEDULE_OV_KEY]: rec });
+    }
+  } catch (err) {
+    note('setScheduleOverride failed', err);
+  }
+}
+
+async function clearScheduleOverride() {
+  scheduleOverride = null;
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.session?.remove) {
+      await chrome.storage.session.remove(SCHEDULE_OV_KEY);
+    } else {
+      await store.remove(SCHEDULE_OV_KEY);
+    }
+  } catch (err) {
+    note('clearScheduleOverride failed', err);
+  }
+}
+
+function scheduleInfo(now = new Date()) {
+  const validIds = new Set((state?.profiles || []).map((p) => p.id));
+  const def = validIds.has(state?.settings?.scheduleDefault) ? state.settings.scheduleDefault : state?.profiles?.[0]?.id || 'chill';
+  return resolveScheduledMode(state?.settings?.scheduleRules || [], def, now, validIds);
+}
+
+async function evaluateSchedule(now = new Date()) {
+  if (!state?.settings?.scheduleOn || !modesOn() || (state.profiles?.length || 0) <= 1) return;
+  const res = scheduleInfo(now);
+  const ov = await getScheduleOverride();
+  if (ov && ov.segmentId === res.segmentId) return;
+  if (res.mode && res.mode !== state.activeProfile) {
+    await switchMode(res.mode, { manual: false });
+  }
+}
+
+async function switchMode(id, { manual = true } = {}) {
   if (id === state.activeProfile || switching) return;
+  if (manual && state.settings.scheduleOn && modesOn() && state.profiles.length > 1) {
+    const res = scheduleInfo();
+    setScheduleOverride(res.segmentId);
+  }
   switching = true;
   setDrawer(false);
   const prev = state.activeProfile;
@@ -493,6 +513,8 @@ async function switchMode(id) {
   applyTypeStyle();
   if (state.settings.splitModes) applyAllSettings();
   applySearchOn();
+  bookmarks.sync(!!state.settings.bookmarksStrip).then(() => fitTopbar());
+  if (state.settings.wallDaily) await rotateDailyWallpaper();
   let shown;
   const wallShown = new Promise((r) => { shown = r; });
   applyWallpaper(shown).catch(() => {}).finally(shown);
@@ -543,6 +565,7 @@ const tip = $('#tip');
 
 function iconSrc(app) {
   if (app.builtin === 'notes') return NOTES_ICON;
+  if (isCalendarApp(app)) return calendarTile();
   if (!app.icon) return iconCache.get(app.id) || letterTile(app.name);
   if (app.icon.kind === 'remote') return app.icon.url;
   return iconCache.get(app.id) || letterTile(app.name);
@@ -557,15 +580,17 @@ function tileFor(app) {
   a.setAttribute('role', 'listitem');
   a.setAttribute('aria-label', app.name);
   a.draggable = true;
+  const cal = isCalendarApp(app);
   const img = document.createElement('img');
   img.alt = '';
   img.decoding = 'async';
   img.draggable = false;
-  if (app.icon?.kind === 'remote') img.referrerPolicy = 'strict-origin-when-cross-origin';
+  if (cal) img.dataset.calIcon = '1';
+  else if (app.icon?.kind === 'remote') img.referrerPolicy = 'strict-origin-when-cross-origin';
   img.src = iconSrc(app);
   img.addEventListener('error', () => {
     // Brandfetch hotlink failed (blocked / removed) → fall back to the site's own icon.
-    if (app.icon?.kind === 'remote') {
+    if (!isCalendarApp(app) && app.icon?.kind === 'remote') {
       app.icon = null;
       app.bfMissAt = Date.now();
       img.src = letterTile(app.name);
@@ -573,7 +598,7 @@ function tileFor(app) {
     }
   }, { once: false });
   a.append(img);
-  if (!app.icon || inflight.has(app.id)) a.classList.add('loading');
+  if (!cal && (!app.icon || inflight.has(app.id))) a.classList.add('loading');
   return a;
 }
 
@@ -666,7 +691,7 @@ async function renderDock() {
     glideDockWidth(fromW);
     play(before, tiles(), { key: tileKey });
   }
-  for (const app of apps) if (needsIcon(app)) queueIcon(app);
+  for (const app of apps) if (!isCalendarApp(app) && needsIcon(app)) queueIcon(app);
 }
 
 function refreshTile(app) {
@@ -721,9 +746,7 @@ async function applyIcon(app, res) {
 /* ---------- carousel scrolling ---------- */
 
 function updateArrows() {
-  const max = track.scrollWidth - track.clientWidth;
-  dock.classList.toggle('overflow-l', track.scrollLeft > 4);
-  dock.classList.toggle('overflow-r', track.scrollLeft < max - 4);
+  updateDockArrows(dock, track);
 }
 track.addEventListener('scroll', updateArrows, { passive: true });
 window.addEventListener('resize', () => { updateArrows(); hideTip(); });
@@ -774,7 +797,7 @@ document.addEventListener('pointerdown', (e) => {
 function allTiles() { return [...dock.querySelectorAll('.tile')].filter((t) => !t.closest('[inert]')); }
 document.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]') || !$('#menu').hidden || !$('#engineOverlay').hidden) return;
-  if (e.target.matches('input, textarea')) return;
+  if (e.target?.matches?.('input, textarea')) return;
   const open = dock.classList.contains('open');
   if (e.key === 'Escape' && open) { setDrawer(false); $('#drawerBtn')?.focus(); return; }
   if (e.key === 'ArrowUp' && state.settings.barStyle === 'drawer' && !open && dock.contains(document.activeElement)) {
@@ -1036,6 +1059,7 @@ $('#appForm').addEventListener('submit', async (e) => {
   let url;
   try { url = normalizeUrl(f.url.value); } catch (err) { showError(err.message); return; }
   if (draft.busy) return;
+  if (!draft.app) requestHostPermission(url);
   const name = (f.name.value.trim() || draft.name || prettyName(url)).slice(0, 28);
   const app = draft.app || { id: uid() };
   app.name = name;
@@ -1054,32 +1078,8 @@ $('#appForm').addEventListener('submit', async (e) => {
 });
 /* ============================ + menu (apps / widgets) ============================ */
 
-// Popular picks. Chill leans to watching and social, Work to tools.
-const POPULAR = {
-  chill: [
-    ['YouTube', 'https://www.youtube.com/'], ['Netflix', 'https://www.netflix.com/'], ['Prime Video', 'https://www.primevideo.com/'],
-    ['Spotify', 'https://open.spotify.com/'], ['Instagram', 'https://www.instagram.com/'], ['WhatsApp', 'https://web.whatsapp.com/'],
-    ['YouTube Music', 'https://music.youtube.com/'], ['X', 'https://x.com/'], ['Reddit', 'https://www.reddit.com/'],
-    ['Twitch', 'https://www.twitch.tv/'], ['Disney+', 'https://www.disneyplus.com/'], ['JioHotstar', 'https://www.hotstar.com/'],
-    ['Crunchyroll', 'https://www.crunchyroll.com/'], ['Apple TV', 'https://tv.apple.com/'], ['Pinterest', 'https://www.pinterest.com/'],
-  ],
-  work: [
-    ['Gmail', 'https://mail.google.com/'], ['Calendar', 'https://calendar.google.com/'], ['Drive', 'https://drive.google.com/'],
-    ['Docs', 'https://docs.google.com/'], ['Sheets', 'https://sheets.google.com/'], ['Notion', 'https://www.notion.so/'],
-    ['Slack', 'https://app.slack.com/'], ['GitHub', 'https://github.com/'], ['Figma', 'https://www.figma.com/'],
-    ['Claude', 'https://claude.ai/'], ['ChatGPT', 'https://chatgpt.com/'], ['LinkedIn', 'https://www.linkedin.com/'],
-    ['Outlook', 'https://outlook.office.com/'], ['Teams', 'https://teams.microsoft.com/'], ['Zoom', 'https://app.zoom.us/'],
-    ['Canva', 'https://www.canva.com/'], ['Trello', 'https://trello.com/'],
-    ['Google Meet', 'https://meet.google.com/'], ['Gemini', 'https://gemini.google.com/'], ['Perplexity', 'https://www.perplexity.ai/'],
-    ['Jira', 'https://www.atlassian.com/software/jira'], ['Asana', 'https://app.asana.com/'], ['Linear', 'https://linear.app/'],
-    ['Miro', 'https://miro.com/'], ['Dropbox', 'https://www.dropbox.com/'], ['Airtable', 'https://airtable.com/'],
-    ['ClickUp', 'https://app.clickup.com/'], ['Google Keep', 'https://keep.google.com/'], ['Microsoft 365', 'https://www.office.com/'],
-    ['Stack Overflow', 'https://stackoverflow.com/'], ['Discord', 'https://discord.com/app'], ['Todoist', 'https://app.todoist.com/'],
-  ],
-};
 const addSheet = $('#addSheet');
 let popSet = 'chill';
-const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 
 function openAddSheet(tab = 'apps') {
   setDrawer(false);
@@ -1091,7 +1091,7 @@ function openAddSheet(tab = 'apps') {
   addSheet.showModal();
 }
 function showAddTab(tab) {
-  addSheet.querySelectorAll('#addTabs button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.tab === tab)));
+  addSheet.querySelectorAll('#addTabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
   addSheet.querySelectorAll('.as-pane').forEach((p) => {
     const was = p.hidden;
     p.hidden = p.dataset.pane !== tab;
@@ -1105,8 +1105,6 @@ addSheet.addEventListener('close', () => { quick.seq++; resetQuick(); });
 
 /* ---------- popular-pick icons: found like bar icons, cached briefly ---------- */
 // Kept for two weeks then dropped; an icon moves to the app itself once it's added.
-const POP_KEY = 'popicons';
-const POP_TTL = 1000 * 60 * 60 * 24 * 14;
 let popIcons = null;
 let popSaveTimer;
 const popQueue = [];
@@ -1123,9 +1121,6 @@ function savePopIcons() {
   clearTimeout(popSaveTimer);
   popSaveTimer = setTimeout(() => store.set({ [POP_KEY]: popIcons }), 400);
 }
-const popSrc = (icon) => (icon.kind === 'remote' ? icon.url : icon.dataUrl);
-// A saved pick is reusable once it has a plain icon (nothing drawn behind it).
-const popFresh = (v) => v && Date.now() - v.at < POP_TTL && (v.icon?.kind === 'remote' || !!v.bare);
 const popPending = new Set();
 function queuePopIcon(name, url, host) {
   if (popPending.has(host)) return;
@@ -1263,6 +1258,7 @@ $('#asAdd').addEventListener('submit', async (e) => {
   let url;
   try { url = normalizeUrl(qUrl.value); } catch (err) { drawQuick(err.message); return; }
   if (quick.busy) return;
+  requestHostPermission(url);
   const app = { id: uid(), name: (qName.value.trim() || prettyName(url)).slice(0, 28), url, icon: null };
   if (quick.icon && (quick.custom || quick.url === url)) await applyIcon(app, quick.icon);
   profile().apps.push(app);
@@ -1280,6 +1276,7 @@ async function renderPopular({ fan = false } = {}) {
   for (const [id, label] of [['chill', 'Chill picks'], ['work', 'Work picks']]) {
     const b = document.createElement('button');
     b.type = 'button';
+    b.setAttribute('role', 'radio');
     b.textContent = label;
     b.setAttribute('aria-checked', String(popSet === id));
     b.addEventListener('click', () => { if (popSet === id) return; popSet = id; renderPopular({ fan: true }); });
@@ -1323,6 +1320,7 @@ async function renderPopular({ fan = false } = {}) {
         await renderDock();
         return;
       }
+      requestHostPermission(url);
       const app = { id: uid(), name, url, icon: null };
       const cached = popIcons[host]?.icon;
       if (cached) await applyIcon(app, cached);
@@ -1380,6 +1378,7 @@ function renderWidgetCards() {
   const box = $('#widgetCards');
   box.innerHTML = '';
   for (const [type, t] of Object.entries(WIDGET_TYPES)) {
+    if (t.extraPack && !state?.settings?.extraWidgetsOn) continue;
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'widget-card';
@@ -1407,10 +1406,12 @@ const ICON = {
   clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l4.5 4.5"/></svg>',
   bar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3" y="14" width="18" height="6" rx="2.5"/><rect x="5" y="4" width="5" height="5" rx="1.5"/><rect x="14" y="4" width="5" height="5" rx="1.5"/></svg>',
+  bookmarks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4.5h11a1 1 0 0 1 1 1v14.5l-6.5-4-6.5 4V5.5a1 1 0 0 1 1-1z"/></svg>',
   watch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="2.5"/><path d="M10 9l4 2-4 2z" fill="currentColor"/><path d="M8 20h8" stroke-linecap="round"/></svg>',
   weather: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8" r="3"/><path d="M8.5 2.5v1M3 8h1M4.6 4.1l.7.7"/><path d="M8 19h9.5a3.5 3.5 0 0 0 .3-7 5 5 0 0 0-9.6 1.2A2.9 2.9 0 0 0 8 19z"/></svg>',
   modes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="5"/><circle cx="16" cy="12" r="3" fill="currentColor"/></svg>',
   about: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r=".6" fill="currentColor"/></svg>',
+  sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4"/></svg>',
   data: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-6"/></svg>',
 };
 const pct = (v) => `${v}%`;
@@ -1447,6 +1448,28 @@ const SETTINGS = [
         refresh: () => renderEngineRow(),
       },
       { type: 'slider', key: 'wallBlur', label: 'Wallpaper blur', advanced: true, min: 0, max: 20, step: 1, format: (v) => (+v ? String(v) : 'Off'), onChange: () => applyTypeStyle() },
+      {
+        type: 'toggle', key: 'wallDaily', label: 'Daily wallpaper rotation',
+        hint: 'Cycles through built-in and custom wallpapers once a day for this mode',
+        onChange: (v) => { if (v) { profile().wallDailyDay = todayKey(); save(); } },
+      },
+      {
+        type: 'buttons', label: 'Rotation', when: () => !!state.settings.wallDaily,
+        hint: 'Jump to the next wallpaper in the rotation now',
+        buttons: [{ label: 'Next wallpaper', onClick: () => rotateDailyWallpaper({ force: true }) }],
+      },
+      {
+        type: 'toggle', key: 'videoWallOn', label: 'Allow video wallpapers', advanced: true,
+        hint: 'Use muted MP4 or WebM videos from your computer as wallpapers',
+        onChange: (v) => {
+          if (!v && currentWallRec?.kind === 'video') {
+            profile().wallpaper = 'builtin';
+            loadClock(); applyTypeStyle(); save();
+          }
+          applyWallpaper();
+          renderWallGrid();
+        },
+      },
     ],
   },
   {
@@ -1523,13 +1546,17 @@ const SETTINGS = [
       },
       {
         type: 'toggle', label: 'Start typing anywhere', advanced: true, when: () => searchShown(),
-        hint: 'Typing on the page jumps into search. / always works',
+        hint: 'Click the page first (Chrome focuses the address bar), then type or press /',
         get: () => state.settings.searchAnywhere !== false, set: (v) => { state.settings.searchAnywhere = v; save(); },
       },
       {
         type: 'toggle', label: 'Keyboard hints', advanced: true, when: () => searchShown(),
         hint: 'The Enter / Shift + Enter line under the search bar',
         get: () => state.settings.searchHints !== false, set: (v) => { state.settings.searchHints = v; save(); }, onChange: () => searchUI.refresh(),
+      },
+      {
+        type: 'toggle', key: 'commandPaletteOn', label: 'Command palette (Ctrl+K)',
+        hint: 'Press Ctrl+K (or Cmd+K) to switch modes, open settings, or add widgets',
       },
     ],
   },
@@ -1549,7 +1576,7 @@ const SETTINGS = [
       { type: 'slider', key: 'barCount', label: 'Icons shown', min: 3, max: 16, step: 1, advanced: true, onChange: () => renderDock() },
       {
         type: 'toggle', key: 'appsNewTab', label: 'Open apps in a new tab', advanced: true,
-        hint: 'Keeps this page open behind them', onChange: () => renderDock(),
+        hint: 'Keeps this page open behind them', onChange: () => { renderDock(); bookmarks.refresh(); },
       },
       {
         type: 'text', key: 'brandfetchId', label: 'Brandfetch client ID', advanced: true,
@@ -1571,19 +1598,322 @@ const SETTINGS = [
           },
         }],
       },
+      {
+        type: 'toggle', label: 'Auto-fill empty dock slots', advanced: true,
+        hint: () => `Fills up to ${state.settings.barCount} icons from Chrome ${state.settings.dockAutoFillSource === 'bookmarks' ? 'bookmarks' : 'top sites'} (asks permission)`,
+        get: () => !!state.settings.dockAutoFill,
+        set: (v) => {
+          if (!v) {
+            state.settings.dockAutoFill = false;
+            save();
+            return;
+          }
+          const perm = state.settings.dockAutoFillSource === 'bookmarks' ? 'bookmarks' : 'topSites';
+          const req = requestOptionalPermission(perm);
+          state.settings.dockAutoFill = true;
+          req.then(async (ok) => {
+            if (ok) {
+              save();
+              await autoFillDock();
+            } else {
+              state.settings.dockAutoFill = false;
+              save();
+            }
+            if (sdlg.open) settingsUI.refresh();
+          });
+        },
+      },
+      {
+        type: 'segment', label: 'Auto-fill source', advanced: true, when: () => !!state.settings.dockAutoFill,
+        options: [{ value: 'topSites', label: 'Top sites' }, { value: 'bookmarks', label: 'Bookmarks' }],
+        get: () => state.settings.dockAutoFillSource || 'topSites',
+        set: (v) => {
+          const prev = state.settings.dockAutoFillSource || 'topSites';
+          if (v === prev) return;
+          const perm = v === 'bookmarks' ? 'bookmarks' : 'topSites';
+          const req = requestOptionalPermission(perm);
+          state.settings.dockAutoFillSource = v;
+          req.then(async (ok) => {
+            if (ok) {
+              save();
+              await autoFillDock();
+            } else {
+              state.settings.dockAutoFillSource = prev;
+              save();
+            }
+            if (sdlg.open) settingsUI.refresh();
+          });
+        },
+      },
+      {
+        type: 'buttons', label: 'Import bookmarks to dock', advanced: true,
+        hint: 'Add links from your Chrome bookmarks bar or an exported bookmarks.html file',
+        buttons: [
+          {
+            label: 'From Chrome',
+            onClick: () => {
+              const req = requestOptionalPermission('bookmarks');
+              req.then((ok) => {
+                if (ok) importChromeBookmarksToDock();
+                else uiAlert({ title: 'Permission needed', message: 'Allow bookmarks permission to import links from Chrome.' });
+              });
+            },
+          },
+          { label: 'HTML file', file: true, accept: '.html,text/html', onFile: importBookmarksHtmlToDock },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'bookmarks',
+    title: 'Bookmarks',
+    icon: ICON.bookmarks,
+    summary: () => (state.settings.bookmarksStrip ? 'Shown at top' : 'Off'),
+    items: [
+      {
+        type: 'toggle', label: 'Show bookmarks bar',
+        hint: 'Slim strip at the top so you can hide Chrome’s bookmarks bar (asks for bookmarks permission)',
+        get: () => !!state.settings.bookmarksStrip,
+        set: (v) => {
+          if (!v) {
+            state.settings.bookmarksStrip = false;
+            save();
+            bookmarks.sync(false).then(() => fitTopbar());
+            return;
+          }
+          // Call chrome.permissions.request synchronously inside the toggle click turn.
+          const req = bookmarks.enable();
+          state.settings.bookmarksStrip = true;
+          req.then((ok) => {
+            if (ok) {
+              save();
+              bookmarks.sync(true).then(() => fitTopbar());
+            } else {
+              state.settings.bookmarksStrip = false;
+              save();
+              bookmarks.sync(false).then(() => fitTopbar());
+            }
+            if (sdlg.open) settingsUI.refresh();
+          });
+        },
+      },
+      {
+        type: 'toggle', key: 'bookmarksOther', label: 'Show “Other bookmarks” in All', advanced: true,
+        hint: 'Include Other bookmarks alongside the bookmarks bar in the All panel',
+        onChange: () => bookmarks.refresh(),
+      },
+    ],
+  },
+  {
+    id: 'tabsSaved',
+    title: 'Tabs & saved',
+    icon: ICON.bookmarks,
+    summary: () => {
+      const parts = [];
+      if (state.settings.tabsPanel) parts.push('Tabs panel');
+      if (state.settings.saveMenu) parts.push('Right-click save');
+      return parts.length ? parts.join(' · ') : 'Off';
+    },
+    items: [
+      {
+        type: 'toggle',
+        label: 'Tabs panel (recently closed and open tabs)',
+        hint: 'Shows a Tabs button in the top bar for recently closed and open tabs (asks for sessions and tabs)',
+        get: () => !!state.settings.tabsPanel,
+        set: (v) => {
+          if (!v) {
+            state.settings.tabsPanel = false;
+            save();
+            tabsPanel.sync(false).then(() => fitTopbar());
+            return;
+          }
+          // Call chrome.permissions.request synchronously inside the toggle click handler.
+          const req = requestTabsPermission();
+          state.settings.tabsPanel = true;
+          req.then((ok) => {
+            if (ok) {
+              save();
+              tabsPanel.sync(true).then(() => fitTopbar());
+            } else {
+              state.settings.tabsPanel = false;
+              save();
+              tabsPanel.sync(false).then(() => fitTopbar());
+            }
+            if (sdlg.open) settingsUI.refresh();
+          });
+        },
+      },
+      {
+        type: 'toggle',
+        label: 'Right-click menu: Save to BetterTab',
+        hint: 'Adds “Save to BetterTab” to Chrome’s right-click menu for pages and links (asks for contextMenus)',
+        get: () => !!state.settings.saveMenu,
+        set: (v) => {
+          if (!v) {
+            state.settings.saveMenu = false;
+            save();
+            chrome.runtime?.sendMessage?.({ type: 'later:menu', on: false }).catch?.(() => {});
+            return;
+          }
+          // Call chrome.permissions.request synchronously inside the toggle click handler.
+          const req = requestContextMenuPermission();
+          state.settings.saveMenu = true;
+          req.then((ok) => {
+            state.settings.saveMenu = !!ok;
+            save();
+            chrome.runtime?.sendMessage?.({ type: 'later:menu', on: !!ok }).catch?.(() => {});
+            if (sdlg.open) settingsUI.refresh();
+          });
+        },
+      },
     ],
   },
   {
     id: 'widgets',
     title: 'Widgets',
     icon: ICON.widgets,
-    advanced: true,
-    summary: () => (state.settings.widgetsFree ? 'Move freely' : 'Snap to grid'),
+    summary: () => (state.settings.widgetsFree ? 'Move freely' : 'Snap to grid') + (state.settings.extraWidgetsOn ? ' · +5 extra' : ''),
     items: [
       {
-        type: 'toggle', key: 'widgetsFree', label: 'Move widgets freely',
+        type: 'toggle', key: 'extraWidgetsOn', label: 'More widgets',
+        hint: 'Adds Countdown, Habit tracker, RSS, Stocks & Crypto, and Now playing to + → Widgets',
+        onChange: () => { if (addSheet.open) renderWidgetCards(); },
+      },
+      {
+        type: 'toggle', key: 'widgetsFree', label: 'Move widgets freely', advanced: true,
         hint: () => (state.settings.widgetsFree ? 'Widgets stay exactly where you drop them' : 'Widgets snap to an invisible grid that shows while you move them'),
         onChange: () => widgets.render(),
+      },
+    ],
+  },
+  {
+    id: 'focus',
+    title: 'Focus mode',
+    icon: ICON.clock,
+    summary: () => (state.settings.focusMode ? 'Blocks distracting sites during Pomodoro' : 'Off'),
+    items: [
+      {
+        type: 'toggle', label: 'Block distracting sites during Pomodoro',
+        hint: 'Redirects distracting sites while a Pomodoro focus timer is running',
+        get: () => !!state.settings.focusMode,
+        set: (v) => {
+          state.settings.focusMode = !!v;
+          save();
+          syncFocusRules(state);
+        },
+      },
+      {
+        type: 'custom',
+        when: () => !!state.settings.focusMode,
+        render(el) {
+          el.classList.add('focus-custom');
+          const lab = document.createElement('div');
+          lab.className = 's-label';
+          const title = document.createElement('div');
+          title.className = 's-title';
+          title.textContent = 'Distracting sites';
+          const hint = document.createElement('div');
+          hint.className = 's-hint';
+          hint.textContent = `Up to ${MAX_SITES} domains. Chrome asks for site access when you add each site.`;
+          lab.append(title, hint);
+
+          const addRow = document.createElement('div');
+          addRow.className = 'focus-add';
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.className = 's-input';
+          input.placeholder = 'e.g. youtube.com';
+          input.setAttribute('aria-label', 'Distracting site domain');
+          const addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.className = 's-btn';
+          addBtn.textContent = 'Add';
+          addRow.append(input, addBtn);
+
+          const noteEl = document.createElement('div');
+          noteEl.className = 's-hint focus-note';
+          noteEl.hidden = true;
+
+          const list = document.createElement('div');
+          list.className = 'focus-list';
+
+          const setNote = (msg) => {
+            noteEl.textContent = msg || '';
+            noteEl.hidden = !msg;
+          };
+
+          const drawList = () => {
+            list.innerHTML = '';
+            const sites = parseBlockedDomains(state.settings.focusSites);
+            for (const host of sites) {
+              const row = document.createElement('div');
+              row.className = 'focus-item';
+              const name = document.createElement('span');
+              name.className = 'focus-host';
+              name.textContent = host;
+              const rm = document.createElement('button');
+              rm.type = 'button';
+              rm.className = 's-btn s-btn-ghost';
+              rm.textContent = 'Remove';
+              rm.setAttribute('aria-label', `Remove ${host}`);
+              rm.addEventListener('click', () => {
+                const next = parseBlockedDomains(state.settings.focusSites).filter((s) => s !== host);
+                state.settings.focusSites = next;
+                setNote('');
+                save();
+                syncFocusRules(state);
+                removeSitePermission(host, next);
+                drawList();
+              });
+              row.append(name, rm);
+              list.append(row);
+            }
+          };
+
+          const onAdd = () => {
+            setNote('');
+            const host = normalizeBlockedHost(input.value);
+            if (!host) {
+              setNote('Enter a valid domain like youtube.com (chrome:// and extension pages cannot be blocked).');
+              return;
+            }
+            const cur = parseBlockedDomains(state.settings.focusSites);
+            if (cur.includes(host)) {
+              setNote(`${host} is already in the list.`);
+              return;
+            }
+            if (cur.length >= MAX_SITES) {
+              setNote(`Maximum of ${MAX_SITES} distracting sites reached.`);
+              return;
+            }
+            // Request host access synchronously inside the click handler (no await before it).
+            const req = requestSitePermission(host);
+            req.then((ok) => {
+              if (!ok) {
+                setNote(`Site access for ${host} was denied, so it was not added.`);
+                return;
+              }
+              const next = [...parseBlockedDomains(state.settings.focusSites), host].slice(0, MAX_SITES);
+              state.settings.focusSites = next;
+              input.value = '';
+              save();
+              syncFocusRules(state);
+              drawList();
+            });
+          };
+
+          addBtn.addEventListener('click', onAdd);
+          input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); onAdd(); }
+          });
+
+          el.append(lab, addRow, noteEl, list);
+          el._drawFocusList = drawList;
+          drawList();
+        },
+        refresh(el) {
+          el._drawFocusList?.();
+        },
       },
     ],
   },
@@ -1664,6 +1994,305 @@ const SETTINGS = [
         get: () => !!state.settings.splitModes,
         set: (v) => { setSplitModes(v); syncAdvanced(); },
       },
+      {
+        type: 'group',
+        label: 'Schedule',
+        when: () => modesOn() && state.profiles.length > 1,
+        items: [
+          {
+            type: 'toggle', key: 'scheduleOn', label: 'Switch modes automatically',
+            hint: 'Automatically switch modes by time of day unless you pick one manually',
+            onChange: () => { clearScheduleOverride(); evaluateSchedule(); },
+          },
+          {
+            type: 'custom',
+            when: () => !!state.settings.scheduleOn,
+            render(el) {
+              el.classList.add('sched-custom');
+              const DAY_LABELS = [
+                [1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun'],
+              ];
+              const list = document.createElement('div');
+              list.className = 'sched-list';
+              const errEl = document.createElement('div');
+              errEl.className = 's-hint sched-err';
+              errEl.hidden = true;
+              const addBtn = document.createElement('button');
+              addBtn.type = 'button';
+              addBtn.className = 's-btn';
+              addBtn.textContent = '+ Add rule';
+
+              const setErr = (msg) => {
+                errEl.textContent = msg || '';
+                errEl.hidden = !msg;
+              };
+
+              const draw = () => {
+                list.innerHTML = '';
+                const rules = Array.isArray(state.settings.scheduleRules) ? state.settings.scheduleRules : [];
+                const validIds = new Set(state.profiles.map((p) => p.id));
+
+                rules.forEach((rule, idx) => {
+                  const card = document.createElement('div');
+                  card.className = 'sched-rule';
+
+                  const top = document.createElement('div');
+                  top.className = 'sched-row';
+                  const daysWrap = document.createElement('div');
+                  daysWrap.className = 'sched-days';
+
+                  for (const [dayNum, dayLabel] of DAY_LABELS) {
+                    const chip = document.createElement('button');
+                    chip.type = 'button';
+                    chip.className = 'sched-day';
+                    const active = Array.isArray(rule.days) && rule.days.includes(dayNum);
+                    chip.setAttribute('aria-pressed', String(active));
+                    chip.textContent = dayLabel;
+                    chip.addEventListener('click', () => {
+                      const nextDays = active
+                        ? rule.days.filter((d) => d !== dayNum)
+                        : [...(rule.days || []), dayNum];
+                      const candidate = { ...rule, days: nextDays };
+                      if (!isValidScheduleRule(candidate, validIds)) {
+                        setErr('Pick at least one day for each rule.');
+                        return;
+                      }
+                      setErr('');
+                      state.settings.scheduleRules[idx] = candidate;
+                      save();
+                      clearScheduleOverride();
+                      evaluateSchedule();
+                      settingsUI.refresh();
+                    });
+                    daysWrap.append(chip);
+                  }
+
+                  const rmBtn = document.createElement('button');
+                  rmBtn.type = 'button';
+                  rmBtn.className = 's-btn s-btn-ghost';
+                  rmBtn.textContent = '×';
+                  rmBtn.setAttribute('aria-label', 'Remove schedule rule');
+                  rmBtn.addEventListener('click', () => {
+                    setErr('');
+                    state.settings.scheduleRules = rules.filter((_, i) => i !== idx);
+                    save();
+                    clearScheduleOverride();
+                    evaluateSchedule();
+                    settingsUI.refresh();
+                  });
+                  top.append(daysWrap, rmBtn);
+
+                  const bottom = document.createElement('div');
+                  bottom.className = 'sched-row';
+                  const startIn = document.createElement('input');
+                  startIn.type = 'time';
+                  startIn.className = 's-input sched-time';
+                  startIn.value = rule.start || '09:00';
+                  startIn.setAttribute('aria-label', 'Start time');
+
+                  const toSpan = document.createElement('span');
+                  toSpan.className = 's-hint';
+                  toSpan.textContent = 'to';
+
+                  const endIn = document.createElement('input');
+                  endIn.type = 'time';
+                  endIn.className = 's-input sched-time';
+                  endIn.value = rule.end || '18:00';
+                  endIn.setAttribute('aria-label', 'End time');
+
+                  const modeSel = document.createElement('select');
+                  modeSel.className = 's-input sched-mode';
+                  modeSel.setAttribute('aria-label', 'Mode');
+                  for (const p of state.profiles) {
+                    const opt = document.createElement('option');
+                    opt.value = p.id;
+                    opt.textContent = p.name;
+                    modeSel.append(opt);
+                  }
+                  modeSel.value = validIds.has(rule.mode) ? rule.mode : state.profiles[0].id;
+
+                  const commitEdit = () => {
+                    const candidate = {
+                      ...rule,
+                      start: startIn.value,
+                      end: endIn.value,
+                      mode: modeSel.value,
+                    };
+                    if (!isValidScheduleRule(candidate, validIds)) {
+                      setErr('Start and end times must be different.');
+                      startIn.value = rule.start;
+                      endIn.value = rule.end;
+                      return;
+                    }
+                    setErr('');
+                    state.settings.scheduleRules[idx] = candidate;
+                    save();
+                    clearScheduleOverride();
+                    evaluateSchedule();
+                    settingsUI.refresh();
+                  };
+                  startIn.addEventListener('change', commitEdit);
+                  endIn.addEventListener('change', commitEdit);
+                  modeSel.addEventListener('change', commitEdit);
+
+                  bottom.append(startIn, toSpan, endIn, modeSel);
+                  card.append(top, bottom);
+                  list.append(card);
+                });
+
+                addBtn.disabled = rules.length >= MAX_SCHEDULE_RULES;
+                addBtn.hidden = rules.length >= MAX_SCHEDULE_RULES;
+              };
+
+              addBtn.addEventListener('click', () => {
+                setErr('');
+                const cur = Array.isArray(state.settings.scheduleRules) ? state.settings.scheduleRules : [];
+                if (cur.length >= MAX_SCHEDULE_RULES) return;
+                const work = state.profiles.find((p) => p.id === 'work') || state.profiles[1] || state.profiles[0];
+                const nextRule = {
+                  id: 'sr_' + Math.random().toString(36).slice(2, 8),
+                  days: [1, 2, 3, 4, 5],
+                  start: '09:00',
+                  end: '18:00',
+                  mode: work.id,
+                };
+                state.settings.scheduleRules = [...cur, nextRule];
+                save();
+                clearScheduleOverride();
+                evaluateSchedule();
+                settingsUI.refresh();
+              });
+
+              el.append(list, errEl, addBtn);
+              el._drawSched = draw;
+              draw();
+            },
+            refresh(el) {
+              el._drawSched?.();
+            },
+          },
+          {
+            type: 'custom',
+            when: () => !!state.settings.scheduleOn,
+            render(el) {
+              const lab = document.createElement('div');
+              lab.className = 's-label';
+              const t = document.createElement('div');
+              t.className = 's-title';
+              t.textContent = 'Otherwise use';
+              lab.append(t);
+              const sel = document.createElement('select');
+              sel.className = 's-input sched-default';
+              sel.setAttribute('aria-label', 'Otherwise use mode');
+              sel.addEventListener('change', () => {
+                state.settings.scheduleDefault = sel.value;
+                save();
+                clearScheduleOverride();
+                evaluateSchedule();
+                settingsUI.refresh();
+              });
+              const fill = () => {
+                sel.innerHTML = '';
+                for (const p of state.profiles) {
+                  const opt = document.createElement('option');
+                  opt.value = p.id;
+                  opt.textContent = p.name;
+                  sel.append(opt);
+                }
+                const valid = state.profiles.some((p) => p.id === state.settings.scheduleDefault);
+                sel.value = valid ? state.settings.scheduleDefault : state.profiles[0].id;
+              };
+              el.append(lab, sel);
+              el._fillDefault = fill;
+              fill();
+            },
+            refresh(el) {
+              el._fillDefault?.();
+            },
+          },
+          {
+            type: 'custom',
+            when: () => !!state.settings.scheduleOn,
+            render(el) {
+              const hint = document.createElement('div');
+              hint.className = 's-hint';
+              const update = () => {
+                const res = scheduleInfo();
+                const name = state.profiles.find((p) => p.id === res.mode)?.name || res.mode;
+                hint.textContent = res.until ? `Active schedule: ${name} until ${res.until}` : `Active schedule: ${name} (default)`;
+              };
+              el.append(hint);
+              el._updateHint = update;
+              update();
+            },
+            refresh(el) {
+              el._updateHint?.();
+            },
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'sync',
+    title: 'Sync',
+    icon: ICON.sync,
+    summary: () => {
+      if (!sync.supported()) return 'Chrome extension only';
+      if (!state.settings.syncEnabled) return 'Off';
+      return sync.status() === 'quota' ? 'Local fallback (quota full)' : 'On · apps, modes & settings';
+    },
+    items: [
+      {
+        type: 'toggle', label: 'Sync across browsers',
+        hint: () => {
+          if (!sync.supported()) return 'Works when loaded as a Chrome extension';
+          if (sync.status() === 'quota') return 'Sync storage is full, so changes are saved locally only';
+          return 'Syncs your apps, modes and settings via Chrome. Tokens, notes and wallpapers stay on this device';
+        },
+        get: () => !!state.settings.syncEnabled,
+        set: (v) => {
+          state.settings.syncEnabled = v;
+          if (!v) {
+            sync.disable();
+            save();
+            return;
+          }
+          if (!sync.supported()) {
+            state.settings.syncEnabled = false;
+            uiAlert({ title: 'Sync unavailable', message: 'Chrome sync is available when BetterTab runs as a Chrome extension.' });
+            return;
+          }
+          save();
+          sync.enable(state, {
+            askMerge: () => uiConfirm({
+              title: 'Synced setup found',
+              message: 'Another browser already synced BetterTab apps, modes and settings. Load that setup here, or overwrite it with this browser?',
+              confirmLabel: 'Load synced setup',
+              cancelLabel: 'Keep this browser',
+            }),
+          }).then(async (res) => {
+            if (res?.remote) await applySyncedState(res.remote);
+            if (sdlg.open) settingsUI.refresh();
+          });
+        },
+      },
+      {
+        type: 'buttons', label: 'Manual sync', advanced: true, when: () => !!state.settings.syncEnabled && sync.supported(),
+        hint: 'Push your apps, modes and settings to Chrome sync now',
+        buttons: [{
+          label: 'Sync now',
+          onClick: async (btn) => {
+            btn.disabled = true;
+            btn.textContent = 'Syncing…';
+            const ok = await sync.pushNow(state);
+            btn.disabled = false;
+            btn.textContent = ok ? 'Synced' : 'Local only';
+            if (sdlg.open) settingsUI.refresh();
+            setTimeout(() => { if (btn.isConnected) btn.textContent = 'Sync now'; }, 1500);
+          },
+        }],
+      },
     ],
   },
   {
@@ -1674,7 +2303,16 @@ const SETTINGS = [
     summary: () => 'Save or restore your apps and settings',
     items: [
       {
-        type: 'buttons', label: 'Backup file', hint: 'Apps, modes and settings (not wallpapers)',
+        type: 'toggle', key: 'backupWallpapers', label: 'Include custom wallpapers',
+        hint: 'Adds your uploaded and 3D wallpapers to exported backup files (makes the file larger)',
+      },
+      {
+        type: 'toggle', key: 'backupLater', label: 'Include saved links',
+        hint: 'Includes your Saved widget links in exported backup files',
+      },
+      {
+        type: 'buttons', label: 'Backup file',
+        hint: () => backupHint || (state.settings.backupWallpapers ? 'Apps, modes, settings and custom wallpapers' : 'Apps, modes and settings (not wallpapers)'),
         buttons: [
           { label: 'Export', onClick: exportBackup },
           { label: 'Import', file: true, accept: 'application/json', onFile: importBackup },
@@ -1713,7 +2351,7 @@ const SETTINGS = [
         ],
       },
       {
-        type: 'buttons', label: 'Install here', when: () => canUpdateInPlace(),
+        type: 'buttons', label: 'Install here', when: () => canUpdateInPlace() && REPO !== UPSTREAM_REPO,
         hint: () => (updateFolder ? `Updates install into your “${updateFolder}” folder. Update now installs the latest version from GitHub.` : 'Update now installs the latest version from GitHub. The first time, it asks for the folder BetterTab is installed in.'),
         buttons: [
           { label: 'Update now', kind: 'primary', onClick: async () => {
@@ -1755,20 +2393,47 @@ async function resetClock() {
   save(); widgets.reset(); settingsUI.refresh();
 }
 
-async function exportBackup() {
-  const all = await store.getAll();
-  for (const k of Object.keys(all)) if (/^(pinterest|gitlab|jira|gacc|upd):/.test(k) || k === POP_KEY) delete all[k]; // sign-in and caches stay on this computer
-  // The Events widget's calendar link is a secret address (anyone with it can read the calendar):
-  // it stays on this computer too. After a restore, the widget asks to connect again.
-  for (const p of all.state?.profiles || []) {
-    for (const w of p.widgets || []) if (w.type === 'agenda' && w.data?.url) { w.data = { ...w.data }; delete w.data.url; }
+let backupHint = '';
+async function exportBackup(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Exporting…'; }
+  backupHint = state.settings.backupWallpapers
+    ? 'Exporting custom wallpapers — this may take a moment…'
+    : 'Preparing backup…';
+  if (sdlg.open) settingsUI.refresh();
+  try {
+    const all = await store.getAll();
+    for (const k of Object.keys(all)) if (/^(pinterest|gitlab|jira|gacc|upd):/.test(k) || k === POP_KEY) delete all[k]; // sign-in and caches stay on this computer
+    if (state.settings.backupLater === false) delete all[LATER_KEY];
+    // The Events widget's calendar link is a secret address (anyone with it can read the calendar):
+    // it stays on this computer too. After a restore, the widget asks to connect again.
+    for (const p of all.state?.profiles || []) {
+      for (const w of p.widgets || []) if (w.type === 'agenda' && w.data?.url) { w.data = { ...w.data }; delete w.data.url; }
+    }
+    const wallpapers = state.settings.backupWallpapers
+      ? await exportWallpapers((i, total) => {
+        backupHint = `Exporting wallpaper ${i} of ${total} — this may take a moment…`;
+        if (sdlg.open) settingsUI.refresh();
+      })
+      : [];
+    const payload = { betterTab: 1, ...all, ...(wallpapers.length ? { wallpapers } : {}) };
+    const json = JSON.stringify(payload, null, 1);
+    const blob = new Blob([json], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'bettertab-backup.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  } catch (err) {
+    note('backup export failed', err);
+    uiAlert({
+      title: 'Couldn’t export backup',
+      message: 'The backup couldn’t be created (it may be too large). Try turning off “Include custom wallpapers” and exporting again.',
+    });
+  } finally {
+    backupHint = '';
+    if (btn) { btn.disabled = false; btn.textContent = 'Export'; }
+    if (sdlg.open) settingsUI.refresh();
   }
-  const blob = new Blob([JSON.stringify({ betterTab: 1, ...all }, null, 1)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'bettertab-backup.json';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 async function resetEverything() {
   if (!(await uiConfirm({
@@ -1786,13 +2451,14 @@ async function resetEverything() {
 }
 async function importBackup(file) {
   try {
-    const data = JSON.parse(await file.text());
-    if (!data.state?.profiles) throw new Error();
-    // keep only real saved data: the main state and prefixed keys like icon:, watch:, wx:
-    for (const k of Object.keys(data)) if (k !== 'state' && !k.includes(':')) delete data[k];
+    const parsed = parseBackupJson(await file.text(), { includeLater: state?.settings?.backupLater !== false });
+    if (!parsed.ok) throw new Error(parsed.error);
+    const { data, wallpapers } = parsed;
+    if (wallpapers?.length) await importWallpapers(wallpapers);
     await store.set(data);
     location.reload();
-  } catch {
+  } catch (err) {
+    note('backup import failed', err);
     uiAlert({ title: 'Can’t import this file', message: 'That file isn’t a backup from this new tab page. Choose a file made with Export.' });
   }
 }
@@ -1820,12 +2486,25 @@ $('#showAdvanced').addEventListener('change', () => {
 });
 
 /* open / close: slides in from the right, slides back out; outside click closes */
-function openSettings() {
-  if (sdlg.open) return;
-  setDrawer(false);
-  settingsUI.refresh();
-  sdlg.show();
-  requestAnimationFrame(() => requestAnimationFrame(() => sdlg.classList.add('in')));
+function openSettings(sectionId = null) {
+  if (!sdlg.open) {
+    setDrawer(false);
+    settingsUI.refresh();
+    sdlg.show();
+    requestAnimationFrame(() => requestAnimationFrame(() => sdlg.classList.add('in')));
+  }
+  if (sectionId) {
+    const sec = sdlg.querySelector(`.s-section[data-id="${CSS.escape(sectionId)}"]`);
+    if (sec) {
+      if (sec.classList.contains('adv') && !state.settings.showAdvanced) {
+        state.settings.showAdvanced = true;
+        save();
+        syncAdvanced();
+      }
+      if (!sec.classList.contains('open')) sec.querySelector('.s-head')?.click();
+      sec.scrollIntoView({ block: 'nearest' });
+    }
+  }
 }
 function closeSettings() {
   if (!sdlg.open || !sdlg.classList.contains('in')) return;
@@ -1887,15 +2566,6 @@ function renderModeList() {
 
 /* ============================ wallpaper ============================ */
 
-// Built-in wallpapers. fg: a cut-out picture drawn over the clock; mask: the same photo again,
-// cut to the mask's shape (white = in front of the clock).
-const BUILTINS = {
-  builtin: { name: 'Mountains', bg: 'assets/wallpaper.jpg', fg: 'assets/wallpaper-fg.webp', thumb: 'assets/wallpaper-thumb.jpg' },
-  dusk: { name: 'Dusk', bg: 'assets/wallpaper-dusk.jpg', fg: 'assets/wallpaper-dusk-fg.webp', thumb: 'assets/wallpaper-dusk-thumb.jpg', clockTop: 20, clockFade: 30 },
-  glen: { name: 'Glen', bg: 'assets/wallpaper-glen.jpg', fg: 'assets/wallpaper-glen-fg.webp', thumb: 'assets/wallpaper-glen-thumb.jpg', clockTop: 13.5, clockFade: 20 },
-  mist: { name: 'Mist', bg: 'assets/wallpaper-mist.jpg', fg: 'assets/wallpaper-mist-fg.webp', thumb: 'assets/wallpaper-mist-thumb.jpg', clockTop: 10, clockFade: 20 },
-};
-const DEFAULT_CLOCK_TOP = 14; // vh
 let currentWallRec = null;    // the saved record of the wallpaper on screen (null = built-in)
 
 // The mode's own position, else the one saved with its wallpaper.
@@ -1922,23 +2592,52 @@ function tuneUnsavedWallClock() {
 // window and is cropped to fit, so on a wider or taller screen (a 16:10 laptop vs a 16:9 monitor)
 // the hills land at a different height in the window. Measuring from the picture keeps the clock
 // in the same place in the scene on every screen, and its size follows the picture too.
+function activeWallMedia() {
+  if (currentWallRec?.kind === 'video' && !wallVid.hidden && wallVid.videoWidth) {
+    return { el: wallVid, w: wallVid.videoWidth, h: wallVid.videoHeight };
+  }
+  return { el: wallBg, w: wallBg.naturalWidth, h: wallBg.naturalHeight };
+}
+
 function applyClockTop(v = currentClockTop()) {
-  const root = document.documentElement.style;
-  const iw = wallBg.naturalWidth, ih = wallBg.naturalHeight, W = innerWidth, H = innerHeight;
-  if (!iw || !ih) { root.setProperty('--clock-top', v + 'vh'); root.removeProperty('--wall-h'); return; }
-  const dh = ih * Math.max(W / iw, H / ih);   // the picture's height on screen (object-fit: cover)
-  const y = (H - dh) * 0.42;                   // how far it's shifted up (object-position: 50% 42%)
-  root.setProperty('--clock-top', (y + (v / 100) * dh) + 'px');
-  root.setProperty('--wall-h', dh + 'px');
+  applyClockTopTo(v, activeWallMedia());
 }
 addEventListener('resize', () => applyClockTop());
-const wallBg = $('#wallBg'), wallFg = $('#wallFg');
+const wallBg = $('#wallBg'), wallFg = $('#wallFg'), wallVid = $('#wallVid');
 let shownWall = null;
 let wallUrls = [];
 
 const loadImg = (el, src) => new Promise((resolve) => {
   el.onload = () => resolve(); el.onerror = () => resolve();
   el.src = src;
+});
+
+const loadVid = (el, src) => new Promise((resolve) => {
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(t);
+    if (!reducedMotion() && !document.hidden) el.play().catch(() => {});
+    else el.pause();
+    resolve();
+  };
+  const t = setTimeout(finish, 4000);
+  el.onloadeddata = finish;
+  el.onerror = finish;
+  el.src = src;
+  el.load();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!wallVid || wallVid.hidden) return;
+  if (document.hidden || reducedMotion()) wallVid.pause();
+  else wallVid.play().catch(() => {});
+});
+matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change', () => {
+  if (!wallVid || wallVid.hidden) return;
+  if (reducedMotion()) wallVid.pause();
+  else if (!document.hidden) wallVid.play().catch(() => {});
 });
 
 // Text that sits right on the wallpaper (date, clock, "Keep watching") turns dark when the
@@ -1950,10 +2649,10 @@ function readWallBrightness() {
     c.width = W; c.height = H;
     const g = c.getContext('2d', { willReadFrequently: true });
     // Same crop as the page: cover, centred at 50% 42%.
-    const iw = wallBg.naturalWidth, ih = wallBg.naturalHeight;
+    const { el: srcEl, w: iw, h: ih } = activeWallMedia();
     if (!iw || !ih) return;
     const k = Math.max(W / iw, H / ih), dw = iw * k, dh = ih * k;
-    g.drawImage(wallBg, (W - dw) * 0.5, (H - dh) * 0.42, dw, dh);
+    g.drawImage(srcEl, (W - dw) * 0.5, (H - dh) * 0.42, dw, dh);
     if (!wallFg.classList.contains('none') && wallFg.naturalWidth) g.drawImage(wallFg, (W - dw) * 0.5, (H - dh) * 0.42, dw, dh);
     const band = (y0, y1, x0 = 0.2, x1 = 0.8) => {
       const d = g.getImageData(Math.round(W * x0), Math.round(H * y0), Math.max(1, Math.round(W * (x1 - x0))), Math.max(1, Math.round(H * (y1 - y0)))).data;
@@ -1971,33 +2670,18 @@ function readWallBrightness() {
 // other, and lifted to a readable brightness.
 let wallPalette = [];
 function readWallPalette() {
-  wallPalette = pictureColors(wallBg);
+  wallPalette = pictureColors(activeWallMedia().el);
   applyClockColor();
   if (sdlg.open) settingsUI.refresh();
 }
 
-/** The clock's colour: Default (the usual soft white), Dark, a wallpaper colour, or your own. */
-function clockFill() {
-  return clockFillFor(state.settings.clockColor || 'default', wallPalette, state.settings.clockCustom);
-}
 /** The colour actually showing: 'white', 'dark', or a colour choice ('w0'–'w4', 'custom').
     Default follows the wallpaper (dark on a light one). The small clock is only ever white or dark. */
 function clockTone() {
-  const c = state.settings.clockColor || 'default';
-  const lightWall = document.body.classList.contains('wall-light-top');
-  if (c === 'white' || c === 'dark') return c;
-  if (c === 'default' || state.settings.clockMini) return lightWall ? 'dark' : 'white';
-  return c;
+  return clockToneFor(state.settings, document.body.classList.contains('wall-light-top'));
 }
 function applyClockColor() {
-  const tone = clockTone();
-  const fill = tone === 'white' || tone === 'dark' ? null : clockFill();
-  document.body.classList.toggle('clock-tint', !!fill);
-  document.body.classList.toggle('clock-dark', tone === 'dark'); // clock, date and weather
-  if (fill) document.documentElement.style.setProperty('--clock-fill', fill);
-  const fade = (state.settings.clockFade ?? 0) / 100;
-  document.body.classList.toggle('clock-fade-off', !fade);
-  document.documentElement.style.setProperty('--clock-fade', fade);
+  applyClockColorToDom(state.settings, wallPalette);
 }
 
 function renderClockColors(el) {
@@ -2097,7 +2781,7 @@ async function applyWallpaper(onShow, { rise = false } = {}) {
   if (!BUILTINS[id]) {
     try {
       const w = await getWallpaper(id);
-      if (w?.bg) {
+      if (w?.bg && (w.kind !== 'video' || state.settings.videoWallOn)) {
         rec = w;
         const bg = URL.createObjectURL(w.bg);
         const fg = w.fg ? URL.createObjectURL(w.fg) : null;
@@ -2111,8 +2795,9 @@ async function applyWallpaper(onShow, { rise = false } = {}) {
   if (id === shownWall) { urls.forEach(URL.revokeObjectURL); applyClockTop(); onShow?.(); return; }
   const first = shownWall === null;
   shownWall = id;
+  const isVid = rec?.kind === 'video';
   // A copy of the old picture stays on top while the new one loads underneath, then fades away.
-  const ghosts = first ? [] : [wallBg, wallFg].filter((el) => !el.classList.contains('none')).map((el) => {
+  const ghosts = first ? [] : [wallBg, wallFg].filter((el) => !el.classList.contains('none') && el.classList.contains('ready')).map((el) => {
     const g = el.cloneNode();
     g.removeAttribute('id');
     el.after(g);
@@ -2120,12 +2805,23 @@ async function applyWallpaper(onShow, { rise = false } = {}) {
   });
   await Promise.all(ghosts.map((g) => g.decode().catch(() => {})));
   wallFg.classList.remove('ready');
-  const fgSrc = pick.fg || (pick.mask ? pick.bg : null);
-  wallFg.style.webkitMaskImage = wallFg.style.maskImage = pick.mask ? `url("${pick.mask}")` : '';
-  await Promise.all([
-    loadImg(wallBg, pick.bg),
-    fgSrc ? loadImg(wallFg, fgSrc) : Promise.resolve(),
-  ]);
+  const fgSrc = isVid ? null : (pick.fg || (pick.mask ? pick.bg : null));
+  wallFg.style.webkitMaskImage = wallFg.style.maskImage = !isVid && pick.mask ? `url("${pick.mask}")` : '';
+  if (isVid) {
+    wallVid.hidden = false;
+    wallBg.classList.remove('ready');
+    await loadVid(wallVid, pick.bg);
+  } else {
+    wallVid.classList.remove('ready');
+    wallVid.pause();
+    wallVid.removeAttribute('src');
+    wallVid.load();
+    wallVid.hidden = true;
+    await Promise.all([
+      loadImg(wallBg, pick.bg),
+      fgSrc ? loadImg(wallFg, fgSrc) : Promise.resolve(),
+    ]);
+  }
   wallFg.classList.toggle('none', !fgSrc);
   if (!rise) {
     readWallBrightness();
@@ -2141,13 +2837,48 @@ async function applyWallpaper(onShow, { rise = false } = {}) {
       save();
       onShow?.();
     }
-    wallBg.classList.add('ready'); wallFg.classList.add('ready');
+    if (isVid) wallVid.classList.add('ready');
+    else { wallBg.classList.add('ready'); wallFg.classList.add('ready'); }
     ghosts.forEach((g) => g.classList.remove('ready'));
   });
   await wait(first ? 0 : 1100);
   ghosts.forEach((g) => g.remove());
   wallUrls.forEach(URL.revokeObjectURL);
   wallUrls = urls;
+}
+
+async function wallpaperPool() {
+  let mine = [];
+  try { mine = await listWallpapers(); } catch { /* storage unavailable */ }
+  const custom = mine
+    .filter((w) => w.kind !== 'video' || state.settings.videoWallOn)
+    .map((w) => w.id);
+  return ['dusk', 'glen', 'mist', 'builtin', ...custom];
+}
+
+async function rotateDailyWallpaper({ force = false } = {}) {
+  if (!state?.settings?.wallDaily && !force) return false;
+  const p = profile();
+  const today = todayKey();
+  if (!force && p.wallDailyDay === today) return false;
+  const pool = await wallpaperPool();
+  if (!pool.length) return false;
+  const cur = p.wallpaper || 'builtin';
+  const idx = pool.indexOf(cur);
+  const next = pool[(idx + 1) % pool.length];
+  p.wallDailyDay = today;
+  if (next && next !== cur) {
+    stashClock();
+    p.wallpaper = next;
+    loadClock();
+    applyTypeStyle();
+    save();
+    if (booted) await applyWallpaper(null, { rise: true });
+  } else {
+    save();
+  }
+  if (sdlg.open) settingsUI.refresh();
+  return true;
 }
 
 // Keep the clock you set on this picture. The next picture fades in, and its clock rises
@@ -2168,7 +2899,7 @@ async function renderWallGrid() {
   let mine = [];
   try { mine = await listWallpapers(); } catch { /* storage unavailable */ }
   const items = [...['dusk', 'glen', 'mist', 'builtin'].map((id) => ({ id, name: BUILTINS[id].name, thumb: BUILTINS[id].thumb })),
-    ...mine.map((w) => { const u = URL.createObjectURL(w.thumb); thumbUrls.push(u); return { id: w.id, name: w.name, thumb: u, mine: true, clockFade: w.clockFade }; })];
+    ...mine.filter((w) => w.kind !== 'video' || state.settings.videoWallOn).map((w) => { const u = URL.createObjectURL(w.thumb); thumbUrls.push(u); return { id: w.id, name: w.name, thumb: u, mine: true, clockFade: w.clockFade }; })];
   grid.innerHTML = '';
   for (const it of items) {
     const b = document.createElement('button');
@@ -2209,8 +2940,11 @@ async function renderWallGrid() {
   add.type = 'button';
   add.className = 'wall-item wall-add';
   add.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg><span>Add your own</span>';
-  add.title = 'Use a photo from your computer';
-  add.addEventListener('click', () => wallFile.click());
+  add.title = state.settings.videoWallOn ? 'Use a photo or video from your computer' : 'Use a photo from your computer';
+  add.addEventListener('click', () => {
+    wallFile.accept = state.settings.videoWallOn ? 'image/*,video/mp4,video/webm' : 'image/*';
+    wallFile.click();
+  });
   grid.append(add);
 }
 
@@ -2224,29 +2958,21 @@ wallFile.addEventListener('change', async () => {
   const label = $('.wall-add span');
   if (label) label.textContent = 'Adding…';
   try {
-    const rec = await photoWallpaper(f);
+    const isVid = state.settings.videoWallOn && (f.type.startsWith('video/') || /\.(mp4|webm)$/i.test(f.name));
+    const rec = isVid ? await videoWallpaper(f) : await photoWallpaper(f);
     await putWallpaper(rec);
     useWallpaper(rec.id);
-  } catch {
-    uiAlert({ title: 'Can’t use this image', message: 'Choose a JPG, PNG or WebP photo.' });
+  } catch (err) {
+    note('add wallpaper failed', err);
+    uiAlert({
+      title: 'Can’t use this file',
+      message: state.settings.videoWallOn
+        ? 'Choose a JPG, PNG or WebP photo, or an MP4/WebM video under 100 MB.'
+        : 'Choose a JPG, PNG or WebP photo.',
+    });
   }
   renderWallGrid();
 });
-
-// A plain photo wallpaper: no cut-out, so the clock sits in front of it.
-async function photoWallpaper(f) {
-  const bmp = await createImageBitmap(f);
-  const fit = async (max, q) => {
-    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
-    const c = new OffscreenCanvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
-    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    return c.convertToBlob({ type: 'image/jpeg', quality: q });
-  };
-  const [bg, thumb] = [await fit(3840, 0.9), await fit(360, 0.8)];
-  bmp.close?.();
-  const name = (f.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() || 'My photo').slice(0, 24);
-  return { id: 'wp_' + Math.random().toString(36).slice(2, 10), name, createdAt: Date.now(), kind: 'photo', bg, fg: null, thumb };
-}
 
 let engineBusy = false;
 async function renderEngineRow() {
@@ -2461,7 +3187,11 @@ function updateContinueEdges() {
   }
 }
 continueRow.addEventListener('scroll', updateContinueEdges, { passive: true });
-new ResizeObserver(updateContinueEdges).observe(continueRow);
+let continueRaf = 0;
+new ResizeObserver(() => {
+  cancelAnimationFrame(continueRaf);
+  continueRaf = requestAnimationFrame(updateContinueEdges);
+}).observe(continueRow);
 new MutationObserver(() => requestAnimationFrame(updateContinueEdges)).observe(continueRow, { childList: true });
 continueRow.addEventListener('wheel', (e) => {
   if (continueRow.scrollWidth <= continueRow.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
@@ -2646,13 +3376,21 @@ function applySearchOn() {
 
 const widgetLayer = $('#widgetLayer');
 // Edge stacks stop just above the bar and the Keep watching cards.
+let lastDockTop = null;
 function updateWidgetBounds() {
-  const top = dockStack.getBoundingClientRect().top;
+  const top = Math.round(dockStack.getBoundingClientRect().top);
+  if (top === lastDockTop) return;
+  lastDockTop = top;
   widgetLayer.style.setProperty('--w-bottom', Math.max(120, innerHeight - top + 14) + 'px');
   if (state) widgets.render(); // the grid ends just above the bar
 }
-addEventListener('resize', updateWidgetBounds);
-new ResizeObserver(updateWidgetBounds).observe(dockStack);
+let boundsRaf = 0;
+const scheduleWidgetBounds = () => {
+  cancelAnimationFrame(boundsRaf);
+  boundsRaf = requestAnimationFrame(updateWidgetBounds);
+};
+addEventListener('resize', () => { lastDockTop = null; scheduleWidgetBounds(); });
+new ResizeObserver(scheduleWidgetBounds).observe(dockStack);
 // Opening a tab: the widgets are placed once, with everything around them ready, then fade in.
 let widgetsShown = false;
 function showWidgetsFirst() {
@@ -2696,7 +3434,7 @@ const widgets = createWidgetLayer({
 /* ============================ boot ============================ */
 
 // Look again when you come back to the tab (e.g. after opening Gmail).
-document.addEventListener('visibilitychange', () => { if (!document.hidden && state) addGoogleFolder(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state) { addGoogleFolder(); evaluateSchedule(); } });
 // The first time Gmail accounts are found on this browser, a "Gmail accounts" widget is added
 // for them (once; remove it and it stays gone, and it's always in + → Widgets).
 async function addGoogleFolder() {
@@ -2803,24 +3541,370 @@ async function sayUpdated() {
   setTimeout(() => { el.classList.remove('in'); setTimeout(() => el.remove(), 400); }, 5000);
 }
 
+const tabsPanel = createTabsPanel({
+  button: $('#tabsBtn'),
+  container: $('#tabsPopover'),
+});
+
+const bookmarks = createBookmarks({
+  strip: $('#bmStrip'),
+  newTab: () => !!state?.settings?.appsNewTab,
+  showOther: () => state?.settings?.bookmarksOther !== false,
+  onPermissionRevoked: () => {
+    if (state?.settings?.bookmarksStrip) {
+      state.settings.bookmarksStrip = false;
+      save();
+      if (sdlg.open) settingsUI.refresh();
+    }
+    fitTopbar();
+  },
+});
+
+const sync = createSync({
+  onRemoteChange: (remote) => {
+    if (!state?.settings?.syncEnabled) return;
+    applySyncedState(remote);
+  },
+});
+
+createCommandPalette({
+  isEnabled: () => !!state?.settings?.commandPaletteOn,
+  getCommands: () => {
+    const cmds = [];
+    if (modesOn()) {
+      for (const p of state.profiles) {
+        cmds.push({
+          group: 'Mode',
+          label: `Switch to ${p.name}`,
+          keywords: 'profile mode',
+          run: () => switchMode(p.id),
+        });
+      }
+    }
+    cmds.push(
+      { group: 'Action', label: state.settings.night ? 'Turn off Night mode' : 'Turn on Night mode', keywords: 'dark theme', run: () => $('#nightBtn').click() },
+      { group: 'Action', label: state.settings.widgetsShown === false ? 'Show widgets' : 'Hide widgets', keywords: 'widgets toggle', run: () => $('#widgetsBtn').click() },
+      { group: 'Action', label: 'Add an app', keywords: 'dock shortcut', run: () => openAddSheet('apps') },
+      { group: 'Action', label: 'Open Notes', keywords: 'notes', run: () => openNotes() },
+      { group: 'Settings', label: 'Open Settings', keywords: 'preferences', run: () => openSettings() },
+    );
+    for (const sec of SETTINGS) {
+      cmds.push({
+        group: 'Settings',
+        label: sec.title,
+        keywords: `settings ${sec.id}`,
+        run: () => openSettings(sec.id),
+      });
+    }
+    for (const [type, t] of Object.entries(WIDGET_TYPES)) {
+      if (t.extraPack && !state.settings.extraWidgetsOn) continue;
+      cmds.push({
+        group: 'Add widget',
+        label: t.name,
+        keywords: `widget ${t.description || ''}`,
+        run: () => {
+          if (state.settings.widgetsShown === false) { state.settings.widgetsShown = true; applyWidgetsShown(); }
+          widgets.add(type);
+        },
+      });
+    }
+    return cmds;
+  },
+});
+
+function hasOptionalPermission(perm) {
+  if (typeof chrome === 'undefined' || !chrome.permissions?.contains) return Promise.resolve(false);
+  try {
+    return Promise.resolve(chrome.permissions.contains({ permissions: [perm] }))
+      .catch((e) => { note(`permissions.contains(${perm}) failed`, e); return false; });
+  } catch (e) {
+    note(`permissions.contains(${perm}) failed`, e);
+    return Promise.resolve(false);
+  }
+}
+
+// Must run synchronously inside a user-gesture handler.
+function requestOptionalPermission(perm) {
+  if (typeof chrome === 'undefined' || !chrome.permissions?.request) {
+    note('chrome.permissions.request unavailable');
+    return Promise.resolve(false);
+  }
+  try {
+    return Promise.resolve(chrome.permissions.request({ permissions: [perm] }))
+      .catch((e) => { note(`permissions.request(${perm}) failed`, e); return false; });
+  } catch (e) {
+    note(`permissions.request(${perm}) failed`, e);
+    return Promise.resolve(false);
+  }
+}
+
+function originPatternFor(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return `${u.protocol}//${u.hostname}/*`;
+  } catch {
+    return '';
+  }
+}
+
+// Must run synchronously inside a user-gesture handler when an app is added.
+function requestHostPermission(rawUrl) {
+  const origin = originPatternFor(rawUrl);
+  if (!origin || typeof chrome === 'undefined' || !chrome.permissions?.request) return Promise.resolve(false);
+  try {
+    return Promise.resolve(chrome.permissions.request({ origins: [origin] }))
+      .catch((e) => { note(`permissions.request(${origin}) failed`, e); return false; });
+  } catch (e) {
+    note(`permissions.request(${origin}) failed`, e);
+    return Promise.resolve(false);
+  }
+}
+
+if (typeof chrome !== 'undefined' && chrome.permissions?.onRemoved) {
+  chrome.permissions.onRemoved.addListener((removed) => {
+    const perms = removed?.permissions || [];
+    if (state?.settings?.dockAutoFill) {
+      const needed = state.settings.dockAutoFillSource === 'bookmarks' ? 'bookmarks' : 'topSites';
+      if (perms.includes(needed)) {
+        state.settings.dockAutoFill = false;
+        save();
+        if (sdlg.open) settingsUI.refresh();
+      }
+    }
+    if (state?.settings?.tabsPanel && (perms.includes('sessions') || perms.includes('tabs'))) {
+      state.settings.tabsPanel = false;
+      save();
+      tabsPanel.sync(false).then(() => fitTopbar());
+      if (sdlg.open) settingsUI.refresh();
+    }
+    if (state?.settings?.saveMenu && perms.includes('contextMenus')) {
+      state.settings.saveMenu = false;
+      save();
+      chrome.runtime?.sendMessage?.({ type: 'later:menu', on: false }).catch?.(() => {});
+      if (sdlg.open) settingsUI.refresh();
+    }
+  });
+}
+
+function collectBookmarkLinks(nodes, out = []) {
+  for (const n of nodes || []) {
+    if (n.url) out.push({ title: n.title || '', url: n.url });
+    else if (n.children) collectBookmarkLinks(n.children, out);
+  }
+  return out;
+}
+
+async function readBookmarkCandidates() {
+  if (typeof chrome === 'undefined' || !chrome.bookmarks?.getTree) return [];
+  try {
+    const tree = await chrome.bookmarks.getTree();
+    const roots = tree[0]?.children || [];
+    const bar = roots.find((r) => r.id === '1') || roots[0];
+    const rest = roots.filter((r) => r !== bar);
+    return [...collectBookmarkLinks(bar?.children || []), ...collectBookmarkLinks(rest)];
+  } catch (e) {
+    note('bookmarks.getTree for dock failed', e);
+    return [];
+  }
+}
+
+async function addCandidatesToDock(candidates, maxTotal) {
+  const p = profile();
+  const seenHosts = new Set(p.apps.map((a) => hostOf(a.url)));
+  const seenUrls = new Set(p.apps.map((a) => a.url));
+  let added = 0;
+  for (const c of candidates) {
+    if (p.apps.length >= maxTotal) break;
+    let url;
+    try { url = normalizeUrl(c.url); } catch { continue; }
+    const host = hostOf(url);
+    if (!host || seenUrls.has(url) || seenHosts.has(host)) continue;
+    seenUrls.add(url);
+    seenHosts.add(host);
+    const name = (String(c.title || '').trim() || prettyName(url)).slice(0, 28);
+    p.apps.push({ id: uid(), name, url, icon: null });
+    added++;
+  }
+  if (added) {
+    save();
+    await renderDock();
+  }
+  return added;
+}
+
+async function autoFillDock() {
+  if (!state?.settings?.dockAutoFill) return 0;
+  const src = state.settings.dockAutoFillSource === 'bookmarks' ? 'bookmarks' : 'topSites';
+  if (!(await hasOptionalPermission(src))) return 0;
+  const target = Math.max(1, Number(state.settings.barCount) || 10);
+  if (profile().apps.length >= target) return 0;
+  let candidates = [];
+  if (src === 'topSites') {
+    if (typeof chrome === 'undefined' || !chrome.topSites?.get) return 0;
+    try { candidates = await chrome.topSites.get(); } catch (e) { note('topSites.get failed', e); return 0; }
+  } else {
+    candidates = await readBookmarkCandidates();
+  }
+  return addCandidatesToDock(candidates, target);
+}
+
+async function confirmImportCandidates(candidates, sourceLabel) {
+  const p = profile();
+  const seenUrls = new Set(p.apps.map((a) => a.url));
+  const unique = [];
+  for (const c of candidates) {
+    let url;
+    try { url = normalizeUrl(c.url); } catch { continue; }
+    if (seenUrls.has(url)) continue;
+    seenUrls.add(url);
+    unique.push({ title: (String(c.title || '').trim() || prettyName(url)).slice(0, 28), url });
+    if (unique.length >= 24) break;
+  }
+  if (!unique.length) {
+    await uiAlert({ title: 'Nothing new to import', message: `All valid links from ${sourceLabel} are already in your ${p.name} dock.` });
+    return;
+  }
+  const ok = await uiConfirm({
+    title: 'Import bookmarks to dock?',
+    message: `Add ${unique.length} bookmark${unique.length === 1 ? '' : 's'} from ${sourceLabel} to your ${p.name} dock?`,
+    confirmLabel: 'Import',
+  });
+  if (!ok) return;
+  for (const it of unique) p.apps.push({ id: uid(), name: it.title, url: it.url, icon: null });
+  save();
+  await renderDock();
+}
+
+async function importChromeBookmarksToDock() {
+  const list = await readBookmarkCandidates();
+  await confirmImportCandidates(list, 'Chrome bookmarks');
+}
+
+async function importBookmarksHtmlToDock(file) {
+  try {
+    const html = await file.text();
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const links = [...doc.querySelectorAll('a[href]')].map((a) => ({
+      title: a.textContent || '',
+      url: a.getAttribute('href') || '',
+    }));
+    await confirmImportCandidates(links, 'bookmarks HTML');
+  } catch (err) {
+    note('import bookmarks html failed', err);
+    await uiAlert({ title: 'Can’t read bookmarks file', message: 'Choose a standard bookmarks HTML export file.' });
+  }
+}
+
+function applyStateToUI() {
+  applyTypeStyle();
+  renderContinue();
+  refreshWeather();
+  applyWallpaper();
+  syncAdvanced();
+  if (sdlg.open) settingsUI.refresh();
+  document.body.dataset.mode = state.activeProfile;
+  iconCache.clear();
+  applyNight();
+  applyWidgetsShown();
+  applySearchOn();
+  searchUI.refresh();
+  bookmarks.sync(!!state.settings.bookmarksStrip).then(() => fitTopbar());
+  renderProfiles();
+  if (!document.activeElement?.closest?.('.widget')) widgets.reset();
+  if (!document.querySelector('dialog[open]')) renderDock();
+  loadIcons(state.profiles.flatMap((p) => p.apps)); // folders in other spots catch up too
+  syncFocusRules(state);
+}
+
+async function applySyncedState(remote) {
+  state = normalize(mergeSyncPayload(state, remote));
+  selfWrite = true;
+  try {
+    await store.set({ state });
+  } finally {
+    setTimeout(() => (selfWrite = false), 50);
+  }
+  applyStateToUI();
+}
+
+const FOOTER_TIP_KEY = 'tip:footerDismissed';
+async function showFooterTip() {
+  const got = await store.get(FOOTER_TIP_KEY);
+  if (got[FOOTER_TIP_KEY]) return;
+  const el = document.createElement('div');
+  el.className = 'footer-tip';
+  el.setAttribute('role', 'status');
+  const text = document.createElement('span');
+  text.textContent = "Hide Chrome's footer: right-click the bar at the bottom → Hide footer on New Tab page";
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'upd-x';
+  btn.setAttribute('aria-label', 'Dismiss tip');
+  btn.title = 'Dismiss';
+  btn.innerHTML = X_ICON;
+  btn.addEventListener('click', () => {
+    store.set({ [FOOTER_TIP_KEY]: true });
+    el.classList.remove('in');
+    setTimeout(() => el.remove(), 300);
+  });
+  el.append(text, btn);
+  document.body.append(el);
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
+}
+
 async function boot() {
   store.remove('watch:youtube'); // Keep watching no longer supports YouTube
   store.remove('gacc:seen');     // the old Gmail-page account list (accounts now come from Gmail's feed)
   const got = await store.get('state');
   const firstNotes = !got.state?.notesAdded; // Notes was just added to the bar: keep that
   state = normalize(got.state?.profiles ? got.state : freshState());
+  if (state.settings.syncEnabled) {
+    const remote = await sync.init(state);
+    if (remote) {
+      state = normalize(mergeSyncPayload(state, remote));
+      await store.set({ state });
+    }
+  }
   if (state !== got.state || firstNotes) await store.set({ state });
   // Load every mode's icons before widgets draw, so app folders show real icons, not letters.
   await loadIcons(state.profiles.flatMap((p) => p.apps));
   document.body.dataset.mode = state.activeProfile;
+  if (state.settings.wallDaily) await rotateDailyWallpaper();
   applyTypeStyle();
   initSettings();
   applyWallpaper();
   applyNight();
   applyWidgetsShown();
   applySearchOn(); searchUI.refresh();
+  if (state.settings.bookmarksStrip) {
+    const bmOk = await bookmarks.sync(true);
+    if (!bmOk) { state.settings.bookmarksStrip = false; await store.set({ state }); }
+  } else {
+    await bookmarks.sync(false);
+  }
+  if (state.settings.tabsPanel) {
+    const tpOk = (await hasTabsPermission()) && (await tabsPanel.sync(true));
+    if (!tpOk) { state.settings.tabsPanel = false; await store.set({ state }); }
+  } else {
+    await tabsPanel.sync(false);
+  }
+  if (state.settings.saveMenu && !(await hasContextMenuPermission())) {
+    state.settings.saveMenu = false;
+    await store.set({ state });
+  }
+  if (state.settings.dockAutoFill) {
+    const perm = state.settings.dockAutoFillSource === 'bookmarks' ? 'bookmarks' : 'topSites';
+    if (await hasOptionalPermission(perm)) await autoFillDock();
+    else { state.settings.dockAutoFill = false; await store.set({ state }); }
+  }
+  await cleanupExpiredFocus();
+  if (state.settings.focusMode) {
+    await syncFocusRules(state);
+  }
   tick();
   renderProfiles();
+  await evaluateSchedule();
   await renderDock();
   // The widgets' area ends above the bar and Keep watching: lay them out once those are drawn.
   await renderContinue().catch(() => {});
@@ -2831,10 +3915,19 @@ async function boot() {
   setTimeout(showWidgetsFirst, 1500); // and widgets show even if something above got stuck
   setTimeout(() => showUpdate(), 1500); // after the page has settled
   setTimeout(() => sayUpdated(), 900);
+  setTimeout(() => showFooterTip(), 1800);
 
+  document.body.dataset.booted = '1';
   setTimeout(() => { booted = true; }, 600);
   // Notes opens from its tile, search or a folder via #notes.
   const notesFromHash = () => {
+    if (location.hash === '#focus') {
+      history.replaceState(null, '', location.pathname + location.search);
+      if (isPomodoroFocusing(state)) {
+        uiAlert({ title: 'Focus mode is on', message: 'Stay focused — distracting sites are paused while your Pomodoro timer runs.' });
+      }
+      return;
+    }
     if (location.hash !== '#notes') return;
     history.replaceState(null, '', location.pathname + location.search);
     openNotes();
@@ -2843,27 +3936,13 @@ async function boot() {
   notesFromHash();
   // Keep several open tabs in sync, and pick up Prime Video progress live.
   store.onChange(async (changes) => {
+    if (changes[FOOTER_TIP_KEY]?.newValue) $('.footer-tip')?.remove();
     if (Object.keys(changes).some((k) => k.startsWith('watch:') && k !== 'watch:netflix-art')) renderContinue();
     if (!changes.state || selfWrite) return;
     const fresh = (await store.get('state')).state;
     if (!fresh) return;
     state = normalize(fresh);
-    applyTypeStyle();
-    renderContinue();
-    refreshWeather();
-    applyWallpaper();
-    syncAdvanced();
-    if (sdlg.open) settingsUI.refresh();
-    document.body.dataset.mode = state.activeProfile;
-    iconCache.clear();
-    applyNight();
-    applyWidgetsShown();
-    applySearchOn();
-    searchUI.refresh();
-    renderProfiles();
-    if (!document.activeElement?.closest?.('.widget')) widgets.reset();
-    if (!document.querySelector('dialog[open]')) renderDock();
-    loadIcons(state.profiles.flatMap((p) => p.apps)); // folders in other spots catch up too
+    applyStateToUI();
   });
 }
 boot();

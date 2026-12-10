@@ -11,13 +11,37 @@
 //
 // Imported first by app.js and engine.js.
 
+import { uiAlert } from './ui-dialog.js';
+
 export const note = (...args) => console.debug('[BetterTab]', ...args);
 
-const EXPECTED = /abort|network|failed to fetch|load failed|timed? ?out|decode|not ?allowed|quota|offline/i;
+const EXPECTED = /abort|network|failed to fetch|load failed|timed? ?out|decode|not ?allowed|offline/i;
 const expected = (reason) => reason?.name === 'AbortError' || EXPECTED.test(`${reason?.name || ''} ${reason?.message || reason || ''}`);
 
-addEventListener('unhandledrejection', (e) => {
-  if (!expected(e.reason)) return;
-  e.preventDefault();
-  note('ignored a failed request:', e.reason);
-});
+const QUOTA = /quota/i;
+export const isQuotaError = (reason) => (
+  reason?.name === 'QuotaExceededError'
+  || reason?.name === 'NS_ERROR_DOM_QUOTA_REACHED'
+  || QUOTA.test(`${reason?.name || ''} ${reason?.message || reason || ''}`)
+);
+
+let quotaAlerted = false;
+export function notifyQuotaFull() {
+  if (quotaAlerted) return;
+  quotaAlerted = true;
+  const show = () => uiAlert({ title: 'Storage full', message: "Storage is full, some changes weren't saved" });
+  if (document.body) show();
+  else addEventListener('DOMContentLoaded', show, { once: true });
+}
+
+if (typeof addEventListener === 'function') {
+  addEventListener('unhandledrejection', (e) => {
+    if (isQuotaError(e.reason)) {
+      notifyQuotaFull();
+      return;
+    }
+    if (!expected(e.reason)) return;
+    e.preventDefault();
+    note('ignored a failed request:', e.reason);
+  });
+}

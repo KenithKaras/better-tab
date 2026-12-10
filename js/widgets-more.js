@@ -200,15 +200,22 @@ export const extraWidgets = {
       ring.innerHTML = '<path class="pm-ring-track" pathLength="100"/><path class="pm-ring-line" pathLength="100"/>';
       if (d.ring !== false) card?.append(ring);
       function shapeRing() {
-        if (!card) return;
+        if (!card || !card.clientWidth || !card.clientHeight) return;
         const W = card.clientWidth, H = card.clientHeight;
-        const r = Math.max(0, parseFloat(getComputedStyle(card).borderTopLeftRadius) - 3);
+        const br = parseFloat(getComputedStyle(card).borderTopLeftRadius) || 0;
+        const r = Math.max(0, br - 3);
         const i = 3, x0 = i, y0 = i, x1 = W - i, y1 = H - i, mid = W / 2; // half the line's width, so it hugs the edge
         const dpath = `M${mid},${y0} H${x1 - r} A${r},${r} 0 0 1 ${x1},${y0 + r} V${y1 - r} A${r},${r} 0 0 1 ${x1 - r},${y1} H${x0 + r} A${r},${r} 0 0 1 ${x0},${y1 - r} V${y0 + r} A${r},${r} 0 0 1 ${x0 + r},${y0} Z`;
         ring.setAttribute('viewBox', `0 0 ${W} ${H}`);
         ring.querySelectorAll('path').forEach((p) => p.setAttribute('d', dpath));
       }
-      if (card) new ResizeObserver(shapeRing).observe(card);
+      if (card) {
+        let ringRaf = 0;
+        new ResizeObserver(() => {
+          cancelAnimationFrame(ringRaf);
+          ringRaf = requestAnimationFrame(shapeRing);
+        }).observe(card);
+      }
 
       function left() {
         return run.running ? Math.max(0, Math.round((run.endsAt - Date.now()) / 1000)) : run.left;
@@ -362,7 +369,11 @@ export const extraWidgets = {
         for (const li of list.children) { li.hidden = false; }
         for (const li of list.children) { if (li.offsetTop + li.offsetHeight > max) li.hidden = true; }
       }
-      new ResizeObserver(trim).observe(list);
+      let trimRaf = 0;
+      new ResizeObserver(() => {
+        cancelAnimationFrame(trimRaf);
+        trimRaf = requestAnimationFrame(trim);
+      }).observe(list);
       body.querySelector('.nw').classList.toggle('no-snip', d.snippets === false);
       body.querySelector('.nw').classList.toggle('no-time', d.times === false);
       notesWidgets.add(draw);
@@ -521,7 +532,11 @@ export const extraWidgets = {
       // Check again once the font has loaded and whenever the widget changes size.
       let fitMonth = () => {};
       document.fonts?.ready.then(() => fitMonth());
-      new ResizeObserver(() => fitMonth()).observe(root);
+      let calRaf = 0;
+      new ResizeObserver(() => {
+        cancelAnimationFrame(calRaf);
+        calRaf = requestAnimationFrame(() => fitMonth());
+      }).observe(root);
       body.querySelector('.cal-gear').addEventListener('click', () => api.openSettings?.());
       body.querySelector('.cal-rem').addEventListener('click', toggleMark);
       draw();
@@ -754,7 +769,16 @@ export const extraWidgets = {
         body.querySelector('.gh-streak b').textContent = contribStreak(data.days);
         draw();
       }
-      new ResizeObserver(draw).observe(grid);
+      let ghRaf = 0, lastGhW = 0, lastGhH = 0;
+      new ResizeObserver(() => {
+        cancelAnimationFrame(ghRaf);
+        ghRaf = requestAnimationFrame(() => {
+          if (grid.clientWidth === lastGhW && grid.clientHeight === lastGhH) return;
+          lastGhW = grid.clientWidth;
+          lastGhH = grid.clientHeight;
+          draw();
+        });
+      }).observe(grid);
       const force = !!w._force; delete w._force;
       loadContrib(d.user, force).then((got) => { if (body.isConnected) { data = got; paint(); } })
         .catch((e) => {

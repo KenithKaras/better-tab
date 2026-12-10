@@ -167,23 +167,55 @@
     }
   }
 
-  // Warm up artwork as soon as you land on a title's page.
+  // Warm up artwork on SPA navigation and poll only while a <video> exists in a visible tab.
   let lastPath = '';
-  setInterval(() => {
+  function checkPath() {
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
       infoForPath(lastPath);
     }
-    const v = mainVideo();
-    if (v && !v.paused) save();
-  }, 2000);
+  }
+
+  let pollTimer = null;
+  function schedulePoll() {
+    pollTimer = setTimeout(() => {
+      pollTimer = null;
+      if (!alive() || document.hidden || !document.querySelector('video')) return;
+      checkPath();
+      const v = mainVideo();
+      if (v && !v.paused) save();
+      schedulePoll();
+    }, 2000);
+  }
+  function syncPoll() {
+    const want = alive() && !document.hidden && !!document.querySelector('video');
+    if (want && !pollTimer) {
+      schedulePoll();
+    } else if (!want && pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  const obs = new MutationObserver(() => {
+    if (!alive()) { obs.disconnect(); syncPoll(); return; }
+    checkPath();
+    syncPoll();
+  });
+  if (document.documentElement) obs.observe(document.documentElement, { childList: true, subtree: true });
+  window.addEventListener('popstate', checkPath);
+  checkPath();
+  syncPoll();
 
   // media events don't bubble, so listen in the capture phase
   for (const ev of ['playing', 'pause', 'ended', 'seeked', 'loadedmetadata']) {
     document.addEventListener(ev, (e) => {
-      if (e.target instanceof HTMLVideoElement) setTimeout(() => save(true), ev === 'loadedmetadata' ? 1500 : 0);
+      if (e.target instanceof HTMLVideoElement) {
+        syncPoll();
+        setTimeout(() => save(true), ev === 'loadedmetadata' ? 1500 : 0);
+      }
     }, true);
   }
-  document.addEventListener('visibilitychange', () => save(true));
+  document.addEventListener('visibilitychange', () => { syncPoll(); save(true); });
   window.addEventListener('pagehide', () => save(true));
 })();

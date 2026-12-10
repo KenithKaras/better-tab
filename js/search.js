@@ -51,7 +51,7 @@ export function createSearch({ root, getApps, iconFor, getEngine, setEngine, get
     <div class="sr-menu" id="srMenu" role="listbox" aria-label="Search with"></div>
     <div class="sr-bar">
       <span class="sr-glass-icon">${ICON.search}</span><button type="button" class="sr-engine" aria-label="Choose where to search" aria-haspopup="listbox"><span class="sr-ename"></span><span class="sr-chev">${ICON.chev}</span></button>
-      <input type="text" class="sr-input" placeholder="Search" spellcheck="false" autocomplete="off" aria-label="Search apps and the web">
+      <input type="text" class="sr-input" placeholder="Search or press /" spellcheck="false" autocomplete="off" aria-label="Search apps and the web">
       <span class="sr-go" aria-hidden="true">${ICON.arrow}</span>
     </div>
     <div class="sr-hint"><div class="sr-hint-inner"></div></div>`;
@@ -73,7 +73,7 @@ export function createSearch({ root, getApps, iconFor, getEngine, setEngine, get
     const e = engine();
     engineName.textContent = e.name;
     engineBtn.title = `Searching with ${e.name}`;
-    input.placeholder = root.classList.contains('open') ? e.ph : 'Search';
+    input.placeholder = root.classList.contains('open') ? e.ph : 'Search or press /';
   }
 
   /* ---------- open / close with a liquid squish ---------- */
@@ -92,6 +92,7 @@ export function createSearch({ root, getApps, iconFor, getEngine, setEngine, get
     void bar.offsetWidth;
     bar.classList.add('squish');
     paintEngine();
+    renderHint();
   }
   function close(force = false) {
     if (!force && input.value.trim()) return;
@@ -173,7 +174,13 @@ export function createSearch({ root, getApps, iconFor, getEngine, setEngine, get
   function renderHint() {
     const q = input.value.trim();
     const e = engine();
-    if (!q || getOptions().hints === false) { hint.innerHTML = ''; root.classList.remove('has-hint'); return; }
+    if (getOptions().hints === false) { hint.innerHTML = ''; root.classList.remove('has-hint'); return; }
+    if (!q) {
+      if (!root.classList.contains('open')) { hint.innerHTML = ''; root.classList.remove('has-hint'); return; }
+      root.classList.add('has-hint');
+      hint.innerHTML = 'Tip: click the page, then press <kbd>/</kbd> to search';
+      return;
+    }
     root.classList.add('has-hint');
     const app = matches[sel];
     hint.innerHTML = app

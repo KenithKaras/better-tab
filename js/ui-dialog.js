@@ -62,7 +62,8 @@ function open({ title, message, confirmLabel = 'OK', cancelLabel = 'Cancel', dan
     d.addEventListener('close', () => { d.remove(); resolve(alertOnly ? true : result); });
     document.body.append(d);
     d.showModal();
-    (danger && cancel ? cancel : ok).focus();      // safe default for destructive actions
+    const target = danger && cancel ? cancel : ok;
+    if (target instanceof HTMLElement) target.focus(); // safe default for destructive actions
   });
 }
 

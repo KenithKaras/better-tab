@@ -1,5 +1,7 @@
 // Thin wrapper over chrome.storage.local, with a localStorage fallback so the
 // page can also be previewed as a plain web page.
+import { isQuotaError, notifyQuotaFull } from './quiet-errors.js';
+
 const local = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
 
 export async function get(keys) {
@@ -13,8 +15,13 @@ export async function get(keys) {
 }
 
 export async function set(obj) {
-  if (local) return chrome.storage.local.set(obj);
-  for (const [k, v] of Object.entries(obj)) localStorage.setItem(k, JSON.stringify(v));
+  try {
+    if (local) return await chrome.storage.local.set(obj);
+    for (const [k, v] of Object.entries(obj)) localStorage.setItem(k, JSON.stringify(v));
+  } catch (err) {
+    if (isQuotaError(err)) notifyQuotaFull();
+    throw err;
+  }
 }
 
 export async function remove(keys) {

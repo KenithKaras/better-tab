@@ -1,11 +1,8 @@
 {
   "manifest_version": 3,
   "name": "BetterTab",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "A TV-style new tab page with a clock behind the mountains and a dock of your own apps.",
-  "background": {
-    "service_worker": "js/background.js"
-  },
   "chrome_url_overrides": {
     "newtab": "newtab.html"
   },
@@ -45,16 +42,59 @@
       "run_at": "document_idle"
     }
   ],
+  "background": {
+    "service_worker": "js/background.js"
+  },
   "permissions": [
     "storage",
     "unlimitedStorage",
     "favicon",
     "geolocation",
     "identity",
-    "declarativeNetRequestWithHostAccess"
+    "declarativeNetRequestWithHostAccess",
+    "alarms",
+    "activeTab"
+  ],
+  "optional_permissions": [
+    "bookmarks",
+    "topSites",
+    "sessions",
+    "tabs",
+    "contextMenus"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "focus-blocked.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
   ],
   "host_permissions": [
-    "<all_urls>"
+    "https://itunes.apple.com/*",
+    "https://www.google.com/*",
+    "https://*.gstatic.com/*",
+    "https://cdn.brandfetch.io/*",
+    "https://api.open-meteo.com/*",
+    "https://geocoding-api.open-meteo.com/*",
+    "https://huggingface.co/*",
+    "https://*.huggingface.co/*",
+    "https://*.hf.co/*",
+    "https://api.github.com/*",
+    "https://github.com/*",
+    "https://objects.githubusercontent.com/*",
+    "https://mail.google.com/*",
+    "https://calendar.google.com/*",
+    "https://*.pinterest.com/*",
+    "https://api.pinterest.com/*",
+    "https://api.coingecko.com/*",
+    "https://query1.finance.yahoo.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
   ],
   "icons": {
     "16": "assets/icon16.png",

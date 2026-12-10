@@ -76,7 +76,24 @@
       W.put({ [CARDS_KEY]: cards });
     }, 1000);
   }
-  loaded.then(() => { learn(); setInterval(learn, 4000); });
+  let learnTimer = null;
+  let obs = null;
+  function scheduleLearn() {
+    if (!W.alive()) {
+      obs?.disconnect();
+      clearTimeout(learnTimer);
+      return;
+    }
+    if (document.hidden) return;
+    clearTimeout(learnTimer);
+    learnTimer = setTimeout(learn, 800);
+  }
+  loaded.then(() => {
+    if (!document.hidden) learn();
+    obs = new MutationObserver(scheduleLearn);
+    if (document.documentElement) obs.observe(document.documentElement, { childList: true, subtree: true });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleLearn(); });
+  });
 
   /* ---------- 3. what the player itself shows ---------- */
   // "S20 E81" text that isn't inside a card link (cards are links).

@@ -68,7 +68,19 @@ export function brandfetchUrl(pageUrl, clientId) {
 
 /* ---------- network helpers ---------- */
 
+async function hasOriginAccess(url) {
+  if (typeof chrome === 'undefined' || !chrome.permissions?.contains) return true;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return true;
+    return await chrome.permissions.contains({ origins: [`${u.origin}/*`] });
+  } catch {
+    return false;
+  }
+}
+
 async function fetchT(url, opts = {}, ms = 7000) {
+  if (!(await hasOriginAccess(url))) throw new Error('No host permission');
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), ms);
   try {
@@ -131,7 +143,7 @@ export async function scanPage(pageUrl) {
   const result = { name: '', candidates: [], trusted: true };
   let doc, base;
   try {
-    const r = await fetchT(pageUrl, { headers: { Accept: 'text/html' } }, 8000);
+    const r = await fetchT(pageUrl, { headers: { Accept: 'text/html' }, redirect: 'manual' }, 8000);
     if (!r.ok) return result;
     base = r.url || pageUrl;
     // Landed on a different host (login page, marketing page…)? Its icons and
@@ -398,6 +410,64 @@ export function letterTile(name) {
   g.textBaseline = 'middle';
   g.fillText(label.charAt(0).toUpperCase(), SIZE / 2, SIZE / 2 + 6);
   return c.toDataURL('image/png');
+}
+
+let calCache = { key: '', url: '' };
+
+/** True when an app looks like a calendar and has no custom icon set. */
+export function isCalendarApp(app) {
+  if (!app || app.builtin || app.icon?.source === 'custom') return false;
+  try {
+    const u = new URL(app.url);
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+    if (/^(calendar|cal)\./.test(host)) return true;
+    if (/^outlook\.(live|office|office365)\.com$/.test(host) && path.includes('/calendar')) return true;
+    if (/\/calendar(\/|$)/.test(path) && /(google|icloud|proton|yahoo|zoho|fastmail|nextcloud)/.test(host)) return true;
+  } catch { /* ignore */ }
+  return /^(google |apple |outlook |proton )?calendar$/i.test((app.name || '').trim());
+}
+
+/** Live calendar icon with today's weekday and day number, cached per day. */
+export function calendarTile(date = new Date()) {
+  const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+  if (calCache.key === key && calCache.url) return calCache.url;
+
+  const c = document.createElement('canvas');
+  c.width = c.height = SIZE;
+  const g = c.getContext('2d');
+
+  const bg = g.createLinearGradient(0, 0, 0, SIZE);
+  bg.addColorStop(0, '#ffffff');
+  bg.addColorStop(1, '#eef2f5');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, SIZE, SIZE);
+
+  const headH = 74;
+  const top = g.createLinearGradient(0, 0, 0, headH);
+  top.addColorStop(0, '#ee4d3d');
+  top.addColorStop(1, '#d93025');
+  g.fillStyle = top;
+  g.fillRect(0, 0, SIZE, headH);
+
+  g.fillStyle = 'rgba(0, 0, 0, 0.08)';
+  g.fillRect(0, headH, SIZE, 4);
+
+  const weekday = date.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase();
+  const wSize = weekday.length > 4 ? 32 : 38;
+  g.fillStyle = '#ffffff';
+  g.font = `700 ${wSize}px Inter, system-ui, sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(weekday, SIZE / 2, headH / 2 + 2);
+
+  g.fillStyle = '#1c2428';
+  g.font = '700 124px Inter, system-ui, sans-serif';
+  g.fillText(String(date.getDate()), SIZE / 2, headH + (SIZE - headH) / 2 + 6);
+
+  const url = c.toDataURL('image/png');
+  calCache = { key, url };
+  return url;
 }
 
 /* ---------- public API ---------- */
